@@ -131,6 +131,16 @@
                     </div>
 
                     <div class="mb-3">
+                        <label for="jellyfin_id" class="form-label">ID da série no Jellyfin (opcional)</label>
+                        <input type="text" class="form-control" id="jellyfin_id" name="jellyfin_id"
+                               value="{{ anime.jellyfin_id if anime else '' }}"
+                               placeholder="Ex: 18022a550192ef73f9919b1a5ce407d1">
+                        <div class="form-text text-muted">
+                            Preencha para mapeamento direto quando o nome no Jellyfin estiver diferente.
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
                         <label for="pasta_destino" class="form-label">Pasta de Destino</label>
                         <input type="text" class="form-control" id="pasta_destino" name="pasta_destino"
                                value="{{ anime.pasta_destino if anime else '' }}"

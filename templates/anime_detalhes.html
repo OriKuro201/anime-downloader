@@ -70,6 +70,9 @@
                         Excluir desde o penúltimo episódio
                     {% endif %}
                 </p>
+                {% if anime.jellyfin_id %}
+                <p><strong>ID Jellyfin:</strong> {{ anime.jellyfin_id }}</p>
+                {% endif %}
                 {% if anime.episodio_inicial > 1 %}
                 <p><strong>Episódio inicial:</strong> #{{ anime.episodio_inicial }}</p>
                 <p><small class="text-muted">Ex: Ep 1 do site = Ep {{ anime.episodio_inicial }} do arquivo</small></p>

@@ -21,6 +21,7 @@ class Anime:
     episodio_inicial: int = 1  # Número do primeiro episódio (para animes que começam em outro número)
     baixar_a_partir_do_ep: int = 0  # Se > 0, só baixa episódios >= a este número (ignora eps anteriores)
     politica_exclusao: str = "penultimo"  # penultimo, ultimo, arquivar
+    jellyfin_id: str = ""  # ID da série no Jellyfin para mapeamento direto
     ativo: bool = True
     ultimo_episodio_encontrado: int = 0
     ultimo_episodio_baixado: int = 0
@@ -101,6 +102,7 @@ class DatabaseManager:
                     episodio_inicial INTEGER DEFAULT 1,
                     baixar_a_partir_do_ep INTEGER DEFAULT 0,
                     politica_exclusao TEXT DEFAULT 'penultimo',
+                    jellyfin_id TEXT DEFAULT '',
                     ativo INTEGER DEFAULT 1,
                     ultimo_episodio_encontrado INTEGER DEFAULT 0,
                     ultimo_episodio_baixado INTEGER DEFAULT 0,
@@ -132,6 +134,12 @@ class DatabaseManager:
                 cursor.execute("SELECT politica_exclusao FROM animes LIMIT 1")
             except sqlite3.OperationalError:
                 cursor.execute("ALTER TABLE animes ADD COLUMN politica_exclusao TEXT DEFAULT 'penultimo'")
+
+            # Adicionar coluna jellyfin_id se não existir (migração)
+            try:
+                cursor.execute("SELECT jellyfin_id FROM animes LIMIT 1")
+            except sqlite3.OperationalError:
+                cursor.execute("ALTER TABLE animes ADD COLUMN jellyfin_id TEXT DEFAULT ''")
 
             # Tabela de episódios
             cursor.execute("""
@@ -243,9 +251,9 @@ class DatabaseManager:
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("""
-                INSERT INTO animes (nome, capa, url, site, pasta_destino, temporada, episodio_inicial, baixar_a_partir_do_ep, politica_exclusao, ativo, criado_em, atualizado_em)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-            """, (anime.nome, anime.capa, anime.url, anime.site, anime.pasta_destino, anime.temporada, anime.episodio_inicial, anime.baixar_a_partir_do_ep, anime.politica_exclusao, 1 if anime.ativo else 0))
+                INSERT INTO animes (nome, capa, url, site, pasta_destino, temporada, episodio_inicial, baixar_a_partir_do_ep, politica_exclusao, jellyfin_id, ativo, criado_em, atualizado_em)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            """, (anime.nome, anime.capa, anime.url, anime.site, anime.pasta_destino, anime.temporada, anime.episodio_inicial, anime.baixar_a_partir_do_ep, anime.politica_exclusao, anime.jellyfin_id, 1 if anime.ativo else 0))
             conn.commit()
             return cursor.lastrowid
 
@@ -278,11 +286,11 @@ class DatabaseManager:
             cursor = conn.cursor()
             cursor.execute("""
                 UPDATE animes SET
-                    nome = ?, capa = ?, url = ?, site = ?, pasta_destino = ?, temporada = ?, episodio_inicial = ?, baixar_a_partir_do_ep = ?, politica_exclusao = ?,
+                    nome = ?, capa = ?, url = ?, site = ?, pasta_destino = ?, temporada = ?, episodio_inicial = ?, baixar_a_partir_do_ep = ?, politica_exclusao = ?, jellyfin_id = ?,
                     ativo = ?, ultimo_episodio_encontrado = ?, ultimo_episodio_baixado = ?,
                     atualizado_em = CURRENT_TIMESTAMP
                 WHERE id = ?
-            """, (anime.nome, anime.capa, anime.url, anime.site, anime.pasta_destino, anime.temporada, anime.episodio_inicial, anime.baixar_a_partir_do_ep, anime.politica_exclusao,
+            """, (anime.nome, anime.capa, anime.url, anime.site, anime.pasta_destino, anime.temporada, anime.episodio_inicial, anime.baixar_a_partir_do_ep, anime.politica_exclusao, anime.jellyfin_id,
                   1 if anime.ativo else 0, anime.ultimo_episodio_encontrado, anime.ultimo_episodio_baixado, anime.id))
             conn.commit()
             return cursor.rowcount > 0
@@ -462,6 +470,7 @@ class DatabaseManager:
             episodio_inicial=row['episodio_inicial'] if 'episodio_inicial' in keys else 1,
             baixar_a_partir_do_ep=row['baixar_a_partir_do_ep'] if 'baixar_a_partir_do_ep' in keys else 0,
             politica_exclusao=row['politica_exclusao'] if 'politica_exclusao' in keys else 'penultimo',
+            jellyfin_id=row['jellyfin_id'] if 'jellyfin_id' in keys else '',
             ativo=bool(row['ativo']),
             ultimo_episodio_encontrado=row['ultimo_episodio_encontrado'],
             ultimo_episodio_baixado=row['ultimo_episodio_baixado'],

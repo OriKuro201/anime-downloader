@@ -142,6 +142,9 @@ def novo_anime():
         if politica_exclusao not in (POLITICA_PENULTIMO, POLITICA_ULTIMO, POLITICA_ARQUIVAR):
             politica_exclusao = POLITICA_PADRAO
 
+        # Jellyfin ID (opcional, para mapeamento direto)
+        jellyfin_id = request.form.get('jellyfin_id', '').strip()
+
         # Upload da capa
         capa = ''
         if 'capa' in request.files:
@@ -166,6 +169,7 @@ def novo_anime():
             episodio_inicial=episodio_inicial,
             baixar_a_partir_do_ep=baixar_a_partir_do_ep,
             politica_exclusao=politica_exclusao,
+            jellyfin_id=jellyfin_id,
             ativo=ativo
         )
 
@@ -231,6 +235,9 @@ def editar_anime(anime_id):
         if politica_exclusao not in (POLITICA_PENULTIMO, POLITICA_ULTIMO, POLITICA_ARQUIVAR):
             politica_exclusao = POLITICA_PADRAO
         anime.politica_exclusao = politica_exclusao
+
+        # Jellyfin ID (opcional, para mapeamento direto)
+        anime.jellyfin_id = request.form.get('jellyfin_id', anime.jellyfin_id or '').strip()
 
         # Gera pasta destino automaticamente se não informada (ou foi limpa)
         if not anime.pasta_destino:

@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import requests
+from difflib import SequenceMatcher
 from typing import List, Dict, Optional, Any
 from database.models import DatabaseManager, Anime, Episodio
 from config.settings import (
@@ -96,8 +97,29 @@ class JellyfinService:
             self._log(f"Erro ao buscar usuários: {e}", 'error')
         return None
 
-    def buscar_serie(self, nome: str, user_id: str) -> Optional[Dict[str, Any]]:
-        """Busca uma série no Jellyfin pelo nome."""
+    def _similaridade(self, a: str, b: str) -> float:
+        """Retorna similaridade entre dois textos (0.0 a 1.0)."""
+        return SequenceMatcher(None, a.lower(), b.lower()).ratio()
+
+    def buscar_serie(self, nome: str, user_id: str, jellyfin_id: str = None) -> Optional[Dict[str, Any]]:
+        """Busca uma série no Jellyfin pelo nome ou pelo ID direto."""
+        # Se tem jellyfin_id configurado, busca direto pelo ID
+        if jellyfin_id:
+            try:
+                r = self._session.get(
+                    self._url(f'/Items/{jellyfin_id}'),
+                    params={**self._auth_params(), 'UserId': user_id},
+                    timeout=15
+                )
+                r.raise_for_status()
+                item = r.json()
+                if item and item.get('Id'):
+                    self._log(f"Série encontrada via jellyfin_id: {item.get('Name')}", 'info')
+                    return item
+            except Exception as e:
+                self._log(f"jellyfin_id {jellyfin_id} não encontrado, tentando busca por nome: {e}", 'warning')
+
+        # Busca por nome
         try:
             r = self._session.get(
                 self._url('/Items'),
@@ -106,7 +128,7 @@ class JellyfinService:
                     'UserId': user_id,
                     'SearchTerm': nome,
                     'IncludeItemTypes': 'Series',
-                    'Limit': 10,
+                    'Limit': 20,
                     'Recursive': 'true'
                 },
                 timeout=15
@@ -117,18 +139,41 @@ class JellyfinService:
             if not items:
                 return None
 
-            # Tenta encontrar melhor correspondência pelo nome exato
             nome_lower = nome.lower()
+            melhor_item = None
+            melhor_score = 0.0
+
             for item in items:
                 item_name = item.get('Name', '').lower()
+                # Correspondência exata
                 if item_name == nome_lower:
                     return item
-            # Se não encontrou exato, retorna o primeiro que contenha o nome
-            for item in items:
-                item_name = item.get('Name', '').lower()
+                # Contém o nome
                 if nome_lower in item_name or item_name in nome_lower:
-                    return item
-            return items[0]
+                    score = 0.9
+                else:
+                    # Similaridade fuzzy
+                    score = self._similaridade(nome, item.get('Name', ''))
+                if score > melhor_score:
+                    melhor_score = score
+                    melhor_item = item
+
+            # Só retorna se tiver pelo menos 60% de similaridade
+            if melhor_item and melhor_score >= 0.6:
+                self._log(
+                    f"Série encontrada por similaridade ({melhor_score:.0%}): {melhor_item.get('Name')}",
+                    'info'
+                )
+                return melhor_item
+
+            # Se não encontrou com boa similaridade, retorna o primeiro resultado da busca
+            if items:
+                self._log(
+                    f"Série não encontrada com boa similaridade. Usando melhor candidato: {items[0].get('Name')}",
+                    'warning'
+                )
+                return items[0]
+            return None
         except Exception as e:
             self._log(f"Erro ao buscar série '{nome}': {e}", 'error')
             return None
@@ -308,7 +353,7 @@ class JellyfinService:
             if not user_id:
                 return {'processado': False, 'motivo': 'sem_user_id'}
 
-        serie = self.buscar_serie(anime.nome, user_id)
+        serie = self.buscar_serie(anime.nome, user_id, anime.jellyfin_id)
         if not serie:
             return {'processado': False, 'motivo': 'serie_nao_encontrada'}
 
