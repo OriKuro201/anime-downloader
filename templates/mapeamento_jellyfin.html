@@ -1,0 +1,226 @@
+{% extends "base.html" %}
+
+{% block title %}Mapeamento Jellyfin{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h2><i class="bi bi-link-45deg"></i> Mapeamento Jellyfin</h2>
+    <a href="{{ url_for('configuracoes') }}" class="btn btn-outline-secondary">
+        <i class="bi bi-arrow-left"></i> Voltar
+    </a>
+</div>
+
+{% if not resultado.ok %}
+<div class="alert alert-danger">
+    <h5>Erro</h5>
+    <p>{{ resultado.erro }}</p>
+</div>
+{% else %}
+
+<div class="card mb-4">
+    <div class="card-header">
+        <h5 class="mb-0"><i class="bi bi-hdd-network"></i> Status da conexão</h5>
+    </div>
+    <div class="card-body">
+        <p><strong>Servidor:</strong> {{ resultado.conexao.server_name }}</p>
+        <p><strong>Versão:</strong> {{ resultado.conexao.version }}</p>
+        <p><strong>Total de séries na biblioteca:</strong> {{ resultado.total_series }}</p>
+    </div>
+</div>
+
+<!-- Alertas de séries com assistidos não mapeadas -->
+{% if resultado.com_assistidos_nao_mapeados %}
+<div class="alert alert-warning">
+    <h5><i class="bi bi-exclamation-triangle"></i> Atenção: séries assistidas não mapeadas</h5>
+    <p>Essas séries do Jellyfin têm episódios assistidos, mas não estão vinculadas a nenhum anime no sistema. Vincule manualmente para que o sistema possa mover os arquivos.</p>
+</div>
+
+<div class="card mb-4 border-warning">
+    <div class="card-header bg-warning text-dark">
+        <h5 class="mb-0">Séries com assistidos não mapeadas</h5>
+    </div>
+    <div class="card-body">
+        <table class="table table-dark-custom">
+            <thead>
+                <tr>
+                    <th>Nome no Jellyfin</th>
+                    <th>Episódios assistidos</th>
+                    <th>Vincular anime</th>
+                    <th>Ação</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for s in resultado.com_assistidos_nao_mapeados %}
+                <tr>
+                    <td><strong>{{ s.nome }}</strong><br><code class="small">{{ s.jellyfin_id }}</code></td>
+                    <td>
+                        {% if s.episodios_assistidos %}
+                            <span class="badge bg-success">{{ s.episodios_assistidos|length }}</span>
+                            {{ s.episodios_assistidos|join(', ') }}
+                        {% else %}
+                            <span class="badge bg-secondary">0</span>
+                        {% endif %}
+                    </td>
+                    <td>
+                        <select class="form-select form-select-sm anime-select" data-jellyfin-id="{{ s.jellyfin_id }}">
+                            <option value="">Selecione um anime...</option>
+                            {% for a in resultado.animes_disponiveis %}
+                            <option value="{{ a.id }}">{{ a.nome }} {% if a.jellyfin_id %}(já vinculado){% endif %}</option>
+                            {% endfor %}
+                        </select>
+                    </td>
+                    <td>
+                        <button class="btn btn-sm btn-primary btn-vincular" data-jellyfin-id="{{ s.jellyfin_id }}">
+                            <i class="bi bi-link"></i> Vincular
+                        </button>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}
+
+<!-- Mapeados -->
+<div class="card mb-4">
+    <div class="card-header">
+        <h5 class="mb-0"><i class="bi bi-check-circle"></i> Mapeados ({{ resultado.mapeados|length }})</h5>
+    </div>
+    <div class="card-body">
+        {% if resultado.mapeados %}
+        <table class="table table-dark-custom">
+            <thead>
+                <tr>
+                    <th>Nome no Jellyfin</th>
+                    <th>Anime local</th>
+                    <th>Tipo</th>
+                    <th>Assistidos</th>
+                    <th>Política</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for s in resultado.mapeados %}
+                <tr>
+                    <td>{{ s.nome }}</td>
+                    <td>
+                        <a href="{{ url_for('detalhes_anime', anime_id=s.anime.id) }}">
+                            {{ s.anime.nome }}
+                        </a>
+                    </td>
+                    <td>
+                        {% if s.tipo_mapeamento == 'manual' %}
+                            <span class="badge bg-info">Manual</span>
+                        {% elif s.tipo_mapeamento == 'nome_exato' %}
+                            <span class="badge bg-success">Nome exato</span>
+                        {% elif s.tipo_mapeamento == 'fuzzy' %}
+                            <span class="badge bg-primary">Fuzzy {{ (s.score * 100)|int }}%</span>
+                        {% else %}
+                            <span class="badge bg-secondary">-</span>
+                        {% endif %}
+                    </td>
+                    <td>
+                        {% if s.episodios_assistidos %}
+                            <span class="badge bg-success">{{ s.episodios_assistidos|length }}</span>
+                        {% else %}
+                            <span class="badge bg-secondary">0</span>
+                        {% endif %}
+                    </td>
+                    <td>{{ s.anime.politica_exclusao }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p class="text-muted">Nenhuma série mapeada ainda.</p>
+        {% endif %}
+    </div>
+</div>
+
+<!-- Não mapeados -->
+<div class="card mb-4">
+    <div class="card-header">
+        <h5 class="mb-0"><i class="bi bi-question-circle"></i> Não mapeados ({{ resultado.nao_mapeados|length }})</h5>
+    </div>
+    <div class="card-body">
+        {% if resultado.nao_mapeados %}
+        <table class="table table-dark-custom">
+            <thead>
+                <tr>
+                    <th>Nome no Jellyfin</th>
+                    <th>Episódios assistidos</th>
+                    <th>Vincular anime</th>
+                    <th>Ação</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for s in resultado.nao_mapeados %}
+                <tr>
+                    <td><strong>{{ s.nome }}</strong><br><code class="small">{{ s.jellyfin_id }}</code></td>
+                    <td>
+                        {% if s.episodios_assistidos %}
+                            <span class="badge bg-success">{{ s.episodios_assistidos|length }}</span>
+                            {{ s.episodios_assistidos|join(', ') }}
+                        {% else %}
+                            <span class="badge bg-secondary">0</span>
+                        {% endif %}
+                    </td>
+                    <td>
+                        <select class="form-select form-select-sm anime-select" data-jellyfin-id="{{ s.jellyfin_id }}">
+                            <option value="">Selecione um anime...</option>
+                            {% for a in resultado.animes_disponiveis %}
+                            <option value="{{ a.id }}">{{ a.nome }} {% if a.jellyfin_id %}(já vinculado){% endif %}</option>
+                            {% endfor %}
+                        </select>
+                    </td>
+                    <td>
+                        <button class="btn btn-sm btn-primary btn-vincular" data-jellyfin-id="{{ s.jellyfin_id }}">
+                            <i class="bi bi-link"></i> Vincular
+                        </button>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p class="text-muted">Todas as séries estão mapeadas.</p>
+        {% endif %}
+    </div>
+</div>
+
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    document.querySelectorAll('.btn-vincular').forEach(btn => {
+        btn.addEventListener('click', async function() {
+            const jellyfinId = this.dataset.jellyfinId;
+            const select = document.querySelector(`.anime-select[data-jellyfin-id="${jellyfinId}"]`);
+            const animeId = select.value;
+
+            if (!animeId) {
+                alert('Selecione um anime primeiro');
+                return;
+            }
+
+            try {
+                const response = await fetch('/mapeamento-jellyfin/vincular', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({jellyfin_id: jellyfinId, anime_id: animeId})
+                });
+                const data = await response.json();
+                if (data.ok) {
+                    alert('Vinculado com sucesso!');
+                    location.reload();
+                } else {
+                    alert('Erro: ' + (data.erro || 'Erro desconhecido'));
+                }
+            } catch (error) {
+                alert('Erro na requisição: ' + error.message);
+            }
+        });
+    });
+</script>
+{% endblock %}

@@ -510,6 +510,130 @@ class JellyfinService:
             'politica_exclusao': anime.politica_exclusao
         }
 
+    def get_mapeamento_series(self) -> Dict[str, Any]:
+        """Lista todas as séries do Jellyfin e vincula automaticamente com animes locais."""
+        if not self.ativo:
+            return {'ok': False, 'erro': 'Integração Jellyfin não está ativa ou configurada'}
+
+        user_id = self.get_user_id()
+        if not user_id:
+            return {'ok': False, 'erro': 'Não foi possível obter o UserId do Jellyfin'}
+
+        conexao = self.testar_conexao()
+        if not conexao.get('ok'):
+            return {'ok': False, 'erro': conexao.get('error', 'Falha na conexão com Jellyfin')}
+
+        series = self.get_todas_series(user_id)
+        animes = self.db.get_all_animes(ativos_only=False)
+
+        # Cria índice por jellyfin_id e por nome
+        animes_por_jellyfin_id = {a.jellyfin_id: a for a in animes if a.jellyfin_id}
+        animes_por_nome = {a.nome.lower(): a for a in animes}
+
+        mapeados = []
+        nao_mapeados = []
+        com_assistidos_nao_mapeados = []
+
+        for serie in series:
+            serie_id = serie.get('Id')
+            serie_name = serie.get('Name', '')
+            serie_name_lower = serie_name.lower()
+
+            # Verifica se já está mapeado por ID
+            anime = animes_por_jellyfin_id.get(serie_id)
+            tipo_mapeamento = 'manual' if anime else None
+            score = None
+
+            # Se não, tenta mapear por nome exato
+            if not anime:
+                anime = animes_por_nome.get(serie_name_lower)
+                if anime:
+                    tipo_mapeamento = 'nome_exato'
+                    self._salvar_jellyfin_id(anime, serie_id)
+
+            # Se não, tenta fuzzy
+            if not anime:
+                nome_normalizado = self._normalizar_nome(serie_name)
+                melhor_anime = None
+                melhor_score = 0.0
+                for a in animes:
+                    score_local = self._similaridade(
+                        self._normalizar_nome(a.nome),
+                        nome_normalizado
+                    )
+                    if score_local > melhor_score:
+                        melhor_score = score_local
+                        melhor_anime = a
+
+                if melhor_anime and melhor_score >= 0.6:
+                    anime = melhor_anime
+                    tipo_mapeamento = 'fuzzy'
+                    score = melhor_score
+                    self._salvar_jellyfin_id(anime, serie_id)
+
+            # Conta episódios assistidos
+            episodios = self.get_episodios_serie(serie_id, user_id)
+            assistidos = []
+            for ep in episodios:
+                userdata = ep.get('UserData', {})
+                if userdata.get('Played'):
+                    index = ep.get('IndexNumber')
+                    if index is not None:
+                        try:
+                            assistidos.append(int(index))
+                        except (ValueError, TypeError):
+                            continue
+
+            item = {
+                'jellyfin_id': serie_id,
+                'nome': serie_name,
+                'episodios_assistidos': sorted(assistidos),
+                'total_episodios': len(episodios),
+                'anime': None,
+                'tipo_mapeamento': tipo_mapeamento,
+                'score': round(score, 2) if score else None
+            }
+
+            if anime:
+                item['anime'] = {
+                    'id': anime.id,
+                    'nome': anime.nome,
+                    'pasta_destino': anime.pasta_destino,
+                    'politica_exclusao': anime.politica_exclusao
+                }
+                mapeados.append(item)
+            else:
+                nao_mapeados.append(item)
+                if assistidos:
+                    com_assistidos_nao_mapeados.append(item)
+
+        return {
+            'ok': True,
+            'conexao': conexao,
+            'total_series': len(series),
+            'mapeados': mapeados,
+            'nao_mapeados': nao_mapeados,
+            'com_assistidos_nao_mapeados': com_assistidos_nao_mapeados,
+            'animes_disponiveis': [
+                {'id': a.id, 'nome': a.nome, 'jellyfin_id': a.jellyfin_id}
+                for a in animes
+            ]
+        }
+
+    def vincular_serie(self, jellyfin_id: str, anime_id: int) -> Dict[str, Any]:
+        """Vincula uma série do Jellyfin a um anime local manualmente."""
+        anime = self.db.get_anime(anime_id)
+        if not anime:
+            return {'ok': False, 'erro': 'Anime não encontrado'}
+
+        try:
+            anime.jellyfin_id = jellyfin_id
+            self.db.update_anime(anime)
+            self._log(f"Mapeamento manual salvo: '{anime.nome}' -> {jellyfin_id}", 'info')
+            return {'ok': True, 'anime': anime.nome, 'jellyfin_id': jellyfin_id}
+        except Exception as e:
+            return {'ok': False, 'erro': str(e)}
+
     def processar_todos(self) -> Dict[str, Any]:
         """Processa todos os animes ativos."""
         if not self.ativo:

@@ -570,6 +570,41 @@ def processar_jellyfin():
     return jsonify(resultado)
 
 
+@app.route('/mapeamento-jellyfin')
+def mapeamento_jellyfin():
+    """Mostra tela de mapeamento entre séries do Jellyfin e animes locais."""
+    if not JellyfinService:
+        flash('Serviço Jellyfin não disponível', 'error')
+        return redirect(url_for('configuracoes'))
+
+    service = JellyfinService(db)
+    resultado = service.get_mapeamento_series()
+    return render_template('mapeamento_jellyfin.html', resultado=resultado)
+
+
+@app.route('/mapeamento-jellyfin/vincular', methods=['POST'])
+def vincular_jellyfin():
+    """Vincula uma série do Jellyfin a um anime local."""
+    if not JellyfinService:
+        return jsonify({'ok': False, 'erro': 'Serviço Jellyfin não disponível'})
+
+    data = request.get_json() or request.form
+    jellyfin_id = data.get('jellyfin_id')
+    anime_id = data.get('anime_id')
+
+    if not jellyfin_id or not anime_id:
+        return jsonify({'ok': False, 'erro': 'jellyfin_id e anime_id são obrigatórios'})
+
+    try:
+        anime_id = int(anime_id)
+    except ValueError:
+        return jsonify({'ok': False, 'erro': 'anime_id inválido'})
+
+    service = JellyfinService(db)
+    resultado = service.vincular_serie(jellyfin_id, anime_id)
+    return jsonify(resultado)
+
+
 # ===== Rotas de Monitoramento =====
 
 @app.route('/monitor/status')
