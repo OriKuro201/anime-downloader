@@ -180,26 +180,38 @@ class JellyfinService:
         return pasta
 
     def _arquivar_episodio(self, anime: Anime, ep_numero: int, caminho: str) -> bool:
-        """Move o episódio assistido para pasta de arquivo."""
+        """Move o episódio assistido e todos os arquivos relacionados (mesmo nome base) para pasta de arquivo."""
         try:
             pasta_arquivo = self._pasta_arquivo(anime)
             temporada_fmt = anime.temporada.zfill(2) if anime.temporada.isdigit() else anime.temporada
             pasta_destino = os.path.join(pasta_arquivo, anime.nome, f"Temporada {temporada_fmt}")
             os.makedirs(pasta_destino, exist_ok=True)
 
-            nome_arquivo = os.path.basename(caminho)
-            destino = os.path.join(pasta_destino, nome_arquivo)
+            pasta_origem = os.path.dirname(caminho)
+            nome_base = os.path.splitext(os.path.basename(caminho))[0]
 
-            # Se já existe, remove o destino antigo
-            if os.path.exists(destino) and destino != caminho:
-                os.remove(destino)
+            # Move todos os arquivos que compartilham o mesmo nome base
+            import glob as glob_mod
+            padrao = os.path.join(pasta_origem, f"{nome_base}.*")
+            arquivos_relacionados = glob_mod.glob(padrao)
+            arquivos_relacionados.sort()
 
-            shutil.move(caminho, destino)
-            self._log_archive(
-                f"Episódio movido: {anime.nome} - S{temporada_fmt}E{ep_numero:02d} -> {destino}",
-                anime.id
-            )
-            return True
+            movidos = []
+            for arquivo in arquivos_relacionados:
+                nome_arquivo = os.path.basename(arquivo)
+                destino = os.path.join(pasta_destino, nome_arquivo)
+                if os.path.exists(destino) and destino != arquivo:
+                    os.remove(destino)
+                shutil.move(arquivo, destino)
+                movidos.append(nome_arquivo)
+
+            if movidos:
+                self._log_archive(
+                    f"Arquivados {len(movidos)} arquivo(s) de {anime.nome} - S{temporada_fmt}E{ep_numero:02d}: {', '.join(movidos)}",
+                    anime.id
+                )
+                return True
+            return False
         except Exception as e:
             self._log_archive(
                 f"Falha ao arquivar episódio {anime.nome} - E{ep_numero:02d}: {e}",
@@ -208,15 +220,28 @@ class JellyfinService:
             return False
 
     def _excluir_episodio(self, anime: Anime, ep_numero: int, caminho: str) -> bool:
-        """Exclui o arquivo de vídeo do episódio."""
+        """Exclui o arquivo de vídeo e todos os arquivos relacionados (mesmo nome base) do episódio."""
         try:
-            os.remove(caminho)
+            pasta_origem = os.path.dirname(caminho)
+            nome_base = os.path.splitext(os.path.basename(caminho))[0]
+
+            import glob as glob_mod
+            padrao = os.path.join(pasta_origem, f"{nome_base}.*")
+            arquivos_relacionados = glob_mod.glob(padrao)
+
+            removidos = []
+            for arquivo in arquivos_relacionados:
+                os.remove(arquivo)
+                removidos.append(os.path.basename(arquivo))
+
             temporada_fmt = anime.temporada.zfill(2) if anime.temporada.isdigit() else anime.temporada
-            self._log_delete(
-                f"Episódio removido: {anime.nome} - S{temporada_fmt}E{ep_numero:02d}",
-                anime.id
-            )
-            return True
+            if removidos:
+                self._log_delete(
+                    f"Removidos {len(removidos)} arquivo(s) de {anime.nome} - S{temporada_fmt}E{ep_numero:02d}: {', '.join(removidos)}",
+                    anime.id
+                )
+                return True
+            return False
         except Exception as e:
             self._log_delete(
                 f"Falha ao remover episódio {anime.nome} - E{ep_numero:02d}: {e}",
