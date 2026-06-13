@@ -249,16 +249,44 @@ class TelegramBot:
         self._last_update_id = 0
         self._running = False
         self._notificador = TelegramNotificador(self.token, self.chat_id)
+        self._error_count = 0
+        self._last_error_log = 0.0
+        self._backoff_seconds = 1
+        self._max_backoff = 60
 
     def _api(self, method: str, payload: dict = None, timeout: int = 30) -> Optional[dict]:
         url = f"{self.base_url}/{method}"
         try:
             r = requests.post(url, json=payload or {}, timeout=timeout)
             if r.status_code == 200:
+                self._error_count = 0
+                self._backoff_seconds = 1
                 return r.json()
+            # Erros HTTP 4xx/5xx: só loga resumido de vez em quando
+            self._log_error(f"HTTP {r.status_code}")
+        except requests.exceptions.Timeout:
+            self._log_error("timeout")
+        except requests.exceptions.ConnectionError:
+            self._log_error("connection error")
         except Exception as e:
-            print(f"[TELEGRAM BOT] API error: {e}")
+            self._log_error(str(e))
         return None
+
+    def _log_error(self, msg: str):
+        """Loga erros de forma resumida para não floodar o console."""
+        self._error_count += 1
+        agora = time.time()
+        # Só imprime no console a cada 60 segundos, ou no primeiro erro
+        if agora - self._last_error_log >= 60 or self._error_count == 1:
+            print(f"[TELEGRAM BOT] Problema de conexão ({self._error_count}x): {msg}. "
+                  f"Tentando reconectar...")
+            self._last_error_log = agora
+            self._error_count = 0
+
+    def _connection_backoff(self):
+        """Aguarda tempo crescente entre falhas de conexão."""
+        time.sleep(self._backoff_seconds)
+        self._backoff_seconds = min(self._backoff_seconds * 2, self._max_backoff)
 
     def _send_message(self, chat_id: str, text: str, parse_mode: str = "HTML"):
         self._api("sendMessage", {
@@ -568,12 +596,12 @@ class TelegramBot:
                     "timeout": 30,
                 }, timeout=40)
                 if not resp or not resp.get("ok"):
-                    time.sleep(2)
+                    self._connection_backoff()
                     continue
                 for upd in resp.get("result", []):
                     self._processar_update(upd)
             except Exception as e:
-                print(f"[TELEGRAM BOT] Erro no polling: {e}")
+                self._log_error(str(e))
             time.sleep(1)
         print("[TELEGRAM BOT] Polling encerrado.")
 
