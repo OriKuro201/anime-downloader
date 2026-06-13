@@ -3,17 +3,40 @@
 {% block title %}Animes - Anime Downloader{% endblock %}
 
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-4">
-    <h2><i class="bi bi-collection-play"></i> Gerenciar Animes</h2>
+<div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-3">
+    <h2 class="mb-0"><i class="bi bi-collection-play"></i> Gerenciar Animes</h2>
     <a href="{{ url_for('novo_anime') }}" class="btn btn-primary">
         <i class="bi bi-plus-lg"></i> Novo Anime
     </a>
 </div>
 
 {% if animes %}
-<div class="row g-4">
+<div class="card mb-4">
+    <div class="card-body d-flex flex-wrap gap-3 align-items-center justify-content-between">
+        <div class="flex-grow-1" style="min-width: 250px; max-width: 500px;">
+            <div class="input-group">
+                <span class="input-group-text"><i class="bi bi-search"></i></span>
+                <input type="text" class="form-control" id="pesquisa-anime" placeholder="Pesquisar anime por nome...">
+            </div>
+        </div>
+
+        <div class="btn-group" role="group">
+            <input type="radio" class="btn-check" name="visualizacao" id="visao-grade" value="grade" checked>
+            <label class="btn btn-outline-primary" for="visao-grade" title="Visualização em grade">
+                <i class="bi bi-grid-3x3-gap"></i> Grade
+            </label>
+
+            <input type="radio" class="btn-check" name="visualizacao" id="visao-lista" value="lista">
+            <label class="btn btn-outline-primary" for="visao-lista" title="Visualização em lista">
+                <i class="bi bi-list-ul"></i> Lista
+            </label>
+        </div>
+    </div>
+</div>
+
+<div id="container-grade" class="row g-4">
     {% for anime in animes %}
-    <div class="col-md-6 col-lg-4">
+    <div class="col-md-6 col-lg-4 anime-item" data-nome="{{ anime.nome|lower }}">
         <div class="card anime-card h-100">
             {% if anime.capa %}
             <img src="{{ url_for('static', filename=anime.capa) }}" class="anime-capa" alt="{{ anime.nome }}">
@@ -70,6 +93,72 @@
     </div>
     {% endfor %}
 </div>
+
+<div id="container-lista" class="d-none">
+    <div class="card">
+        <div class="card-body p-0">
+            <div class="list-group list-group-flush">
+                {% for anime in animes %}
+                <div class="list-group-item anime-item" data-nome="{{ anime.nome|lower }}" style="background: transparent; border-color: rgba(255,255,255,0.1);">
+                    <div class="d-flex align-items-center gap-3 py-2">
+                        {% if anime.capa %}
+                        <img src="{{ url_for('static', filename=anime.capa) }}" alt="{{ anime.nome }}" style="width: 80px; height: 110px; object-fit: cover; border-radius: 8px; flex-shrink: 0;">
+                        {% else %}
+                        <div class="d-flex align-items-center justify-content-center bg-secondary" style="width: 80px; height: 110px; border-radius: 8px; flex-shrink: 0;">
+                            <i class="bi bi-image fs-3 text-white-50"></i>
+                        </div>
+                        {% endif %}
+
+                        <div class="flex-grow-1 min-width-0">
+                            <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                                <h5 class="mb-0 text-truncate" title="{{ anime.nome }}" style="max-width: 100%;">{{ anime.nome }}</h5>
+                                <span class="status-badge {{ 'status-ativo' if anime.ativo else 'status-inativo' }}" style="font-size: 0.7rem;">
+                                    {{ 'Ativo' if anime.ativo else 'Inativo' }}
+                                </span>
+                                <span class="badge bg-secondary" style="font-size: 0.7rem;">
+                                    <i class="bi bi-globe"></i> {{ anime.site }}
+                                </span>
+                            </div>
+
+                            <div class="d-flex flex-wrap gap-3 small text-muted">
+                                <span><i class="bi bi-tv"></i> Ep {{ anime.ep_completos }}/{{ anime.total_episodios }}</span>
+                                {% if anime.ultimo_episodio_encontrado > 0 %}
+                                <span><strong>Último ep:</strong> #{{ anime.ultimo_episodio_encontrado }}</span>
+                                {% endif %}
+                                {% if anime.ultimo_episodio_baixado > 0 %}
+                                <span>(baixado #{{ anime.ultimo_episodio_baixado }})</span>
+                                {% endif %}
+                                {% if anime.ep_erro > 0 %}
+                                <span class="text-danger"><i class="bi bi-exclamation-triangle"></i> {{ anime.ep_erro }} erro(s)</span>
+                                {% endif %}
+                            </div>
+                        </div>
+
+                        <div class="d-flex gap-2 flex-shrink-0 flex-wrap justify-content-end" style="min-width: 200px;">
+                            <a href="{{ url_for('detalhes_anime', anime_id=anime.id) }}" class="btn btn-sm btn-outline-primary">
+                                <i class="bi bi-eye"></i> Detalhes
+                            </a>
+                            <button class="btn btn-sm btn-outline-success" onclick="verificarAnime({{ anime.id }})" title="Verificar novos episódios">
+                                <i class="bi bi-arrow-repeat"></i>
+                            </button>
+                            <button class="btn btn-sm btn-outline-warning" onclick="baixarAnime({{ anime.id }})" title="Baixar pendentes">
+                                <i class="bi bi-download"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+
+<div id="sem-resultados" class="d-none text-center py-5">
+    <i class="bi bi-search fs-1 text-muted"></i>
+    <h4 class="mt-3">Nenhum anime encontrado</h4>
+    <p class="text-muted">Tente outro termo de pesquisa.</p>
+</div>
+
 {% else %}
 <div class="text-center py-5">
     <i class="bi bi-inbox fs-1 text-muted"></i>
@@ -79,6 +168,60 @@
 {% endif %}
 
 <script>
+const pesquisa = document.getElementById('pesquisa-anime');
+const visaoGrade = document.getElementById('visao-grade');
+const visaoLista = document.getElementById('visao-lista');
+const containerGrade = document.getElementById('container-grade');
+const containerLista = document.getElementById('container-lista');
+const semResultados = document.getElementById('sem-resultados');
+const itens = document.querySelectorAll('.anime-item');
+
+function salvarPreferencia() {
+    localStorage.setItem('visualizacao-animes', visaoLista.checked ? 'lista' : 'grade');
+}
+
+function carregarPreferencia() {
+    const pref = localStorage.getItem('visualizacao-animes');
+    if (pref === 'lista') {
+        visaoLista.checked = true;
+        alternarVisualizacao();
+    }
+}
+
+function alternarVisualizacao() {
+    if (visaoLista.checked) {
+        containerGrade.classList.add('d-none');
+        containerLista.classList.remove('d-none');
+    } else {
+        containerGrade.classList.remove('d-none');
+        containerLista.classList.add('d-none');
+    }
+    salvarPreferencia();
+    filtrar();
+}
+
+function filtrar() {
+    const termo = pesquisa.value.toLowerCase().trim();
+    let visiveis = 0;
+
+    itens.forEach(item => {
+        const nome = item.dataset.nome;
+        const visivel = nome.includes(termo);
+        item.classList.toggle('d-none', !visivel);
+        if (visivel) visiveis++;
+    });
+
+    if (semResultados) {
+        semResultados.classList.toggle('d-none', visiveis > 0);
+    }
+}
+
+visaoGrade.addEventListener('change', alternarVisualizacao);
+visaoLista.addEventListener('change', alternarVisualizacao);
+pesquisa.addEventListener('input', filtrar);
+
+carregarPreferencia();
+
 async function verificarAnime(id) {
     try {
         const response = await fetch(`/animes/${id}/verificar`, { method: 'POST' });

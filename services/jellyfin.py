@@ -438,6 +438,16 @@ class JellyfinService:
             candidatos.append({'nome': serie.get('Name'), 'id': serie.get('Id'), 'score': round(score, 2)})
         candidatos.sort(key=lambda x: x['score'], reverse=True)
 
+        todas_series_simples = [
+            {'nome': s.get('Name'), 'id': s.get('Id')}
+            for s in todas_series
+        ]
+
+        animes_disponiveis = [
+            {'id': a.id, 'nome': a.nome}
+            for a in self.db.get_all_animes(ativos_only=False)
+        ]
+
         serie = self.buscar_serie(anime.nome, user_id, anime)
 
         if not serie:
@@ -449,6 +459,8 @@ class JellyfinService:
                 'jellyfin_id_salvo': anime.jellyfin_id,
                 'total_series_biblioteca': len(todas_series),
                 'top_candidatos': candidatos[:10],
+                'todas_series': todas_series_simples,
+                'animes_disponiveis': animes_disponiveis,
                 'erro': 'Não encontrou série com similaridade >= 60%'
             }
 
@@ -507,7 +519,9 @@ class JellyfinService:
             'pasta_destino': pasta,
             'arquivos_na_pasta': arquivos_na_pasta,
             'arquivos_encontrados': arquivos_encontrados,
-            'politica_exclusao': anime.politica_exclusao
+            'politica_exclusao': anime.politica_exclusao,
+            'todas_series': todas_series_simples,
+            'animes_disponiveis': animes_disponiveis
         }
 
     def get_mapeamento_series(self) -> Dict[str, Any]:
