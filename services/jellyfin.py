@@ -101,82 +101,107 @@ class JellyfinService:
         """Retorna similaridade entre dois textos (0.0 a 1.0)."""
         return SequenceMatcher(None, a.lower(), b.lower()).ratio()
 
-    def buscar_serie(self, nome: str, user_id: str, jellyfin_id: str = None) -> Optional[Dict[str, Any]]:
-        """Busca uma série no Jellyfin pelo nome ou pelo ID direto."""
-        # Se tem jellyfin_id configurado, busca direto pelo ID
-        if jellyfin_id:
-            try:
-                r = self._session.get(
-                    self._url(f'/Items/{jellyfin_id}'),
-                    params={**self._auth_params(), 'UserId': user_id},
-                    timeout=15
-                )
-                r.raise_for_status()
-                item = r.json()
-                if item and item.get('Id'):
-                    self._log(f"Série encontrada via jellyfin_id: {item.get('Name')}", 'info')
-                    return item
-            except Exception as e:
-                self._log(f"jellyfin_id {jellyfin_id} não encontrado, tentando busca por nome: {e}", 'warning')
+    def _normalizar_nome(self, nome: str) -> str:
+        """Remove partes comuns para melhorar comparação fuzzy."""
+        nome = nome.lower()
+        # Remove temporadas comuns: (Season 2), 2nd Season, etc.
+        nome = re.sub(r'\s*\(season\s+\d+\)', '', nome)
+        nome = re.sub(r'\s+\d+nd\s+season', '', nome)
+        nome = re.sub(r'\s+\d+rd\s+season', '', nome)
+        nome = re.sub(r'\s+\d+th\s+season', '', nome)
+        nome = re.sub(r'\s+part\s+\d+', '', nome)
+        nome = nome.strip()
+        return nome
 
-        # Busca por nome
+    def _salvar_jellyfin_id(self, anime: Anime, jellyfin_id: str) -> None:
+        """Salva o mapeamento encontrado automaticamente no banco."""
+        if not anime or not jellyfin_id or anime.jellyfin_id == jellyfin_id:
+            return
+        try:
+            anime.jellyfin_id = jellyfin_id
+            self.db.update_anime(anime)
+            self._log(f"Mapeamento automático salvo: '{anime.nome}' -> {jellyfin_id}", 'info')
+        except Exception as e:
+            self._log(f"Erro ao salvar jellyfin_id mapeado: {e}", 'warning')
+
+    def get_todas_series(self, user_id: str) -> List[Dict[str, Any]]:
+        """Retorna todas as séries do Jellyfin."""
         try:
             r = self._session.get(
                 self._url('/Items'),
                 params={
                     **self._auth_params(),
                     'UserId': user_id,
-                    'SearchTerm': nome,
                     'IncludeItemTypes': 'Series',
-                    'Limit': 20,
-                    'Recursive': 'true'
+                    'Recursive': 'true',
+                    'Limit': 10000
                 },
-                timeout=15
+                timeout=30
             )
             r.raise_for_status()
             data = r.json()
-            items = data.get('Items', [])
-            if not items:
-                return None
-
-            nome_lower = nome.lower()
-            melhor_item = None
-            melhor_score = 0.0
-
-            for item in items:
-                item_name = item.get('Name', '').lower()
-                # Correspondência exata
-                if item_name == nome_lower:
-                    return item
-                # Contém o nome
-                if nome_lower in item_name or item_name in nome_lower:
-                    score = 0.9
-                else:
-                    # Similaridade fuzzy
-                    score = self._similaridade(nome, item.get('Name', ''))
-                if score > melhor_score:
-                    melhor_score = score
-                    melhor_item = item
-
-            # Só retorna se tiver pelo menos 60% de similaridade
-            if melhor_item and melhor_score >= 0.6:
-                self._log(
-                    f"Série encontrada por similaridade ({melhor_score:.0%}): {melhor_item.get('Name')}",
-                    'info'
-                )
-                return melhor_item
-
-            # Se não encontrou com boa similaridade, retorna o primeiro resultado da busca
-            if items:
-                self._log(
-                    f"Série não encontrada com boa similaridade. Usando melhor candidato: {items[0].get('Name')}",
-                    'warning'
-                )
-                return items[0]
-            return None
+            return data.get('Items', [])
         except Exception as e:
-            self._log(f"Erro ao buscar série '{nome}': {e}", 'error')
+            self._log(f"Erro ao listar séries do Jellyfin: {e}", 'error')
+            return []
+
+    def buscar_serie(self, nome: str, user_id: str, anime: Anime = None) -> Optional[Dict[str, Any]]:
+        """Busca uma série no Jellyfin pelo nome, usando ID salvo ou busca fuzzy."""
+        # 1. Se tem jellyfin_id configurado, busca direto pelo ID
+        if anime and anime.jellyfin_id:
+            try:
+                r = self._session.get(
+                    self._url(f'/Items/{anime.jellyfin_id}'),
+                    params={**self._auth_params(), 'UserId': user_id},
+                    timeout=15
+                )
+                r.raise_for_status()
+                item = r.json()
+                if item and item.get('Id'):
+                    self._log(f"Série encontrada via jellyfin_id salvo: {item.get('Name')}", 'info')
+                    return item
+            except Exception as e:
+                self._log(f"jellyfin_id {anime.jellyfin_id} não encontrado, refazendo busca: {e}", 'warning')
+
+        # 2. Busca fuzzy comparando com todas as séries
+        series = self.get_todas_series(user_id)
+        if not series:
             return None
+
+        nome_normalizado = self._normalizar_nome(nome)
+        melhor_item = None
+        melhor_score = 0.0
+
+        for item in series:
+            item_name = item.get('Name', '')
+            item_name_normalizado = self._normalizar_nome(item_name)
+
+            # Correspondência exata (com ou sem normalização)
+            if item_name.lower() == nome.lower() or item_name_normalizado == nome_normalizado:
+                self._log(f"Série encontrada com nome exato: {item_name}", 'info')
+                self._salvar_jellyfin_id(anime, item.get('Id'))
+                return item
+
+            # Calcula similaridade fuzzy
+            score = self._similaridade(nome_normalizado, item_name_normalizado)
+            if score > melhor_score:
+                melhor_score = score
+                melhor_item = item
+
+        # Só aceita correspondência com pelo menos 60% de similaridade
+        if melhor_item and melhor_score >= 0.6:
+            self._log(
+                f"Série encontrada por similaridade ({melhor_score:.0%}): '{melhor_item.get('Name')}'",
+                'info'
+            )
+            self._salvar_jellyfin_id(anime, melhor_item.get('Id'))
+            return melhor_item
+
+        self._log(
+            f"Nenhuma série do Jellyfin parece ser '{nome}'. Melhor similaridade: {melhor_score:.0%}",
+            'warning'
+        )
+        return None
 
     def get_episodios_serie(self, series_id: str, user_id: str) -> List[Dict[str, Any]]:
         """Retorna todos os episódios de uma série."""
@@ -353,7 +378,7 @@ class JellyfinService:
             if not user_id:
                 return {'processado': False, 'motivo': 'sem_user_id'}
 
-        serie = self.buscar_serie(anime.nome, user_id, anime.jellyfin_id)
+        serie = self.buscar_serie(anime.nome, user_id, anime)
         if not serie:
             return {'processado': False, 'motivo': 'serie_nao_encontrada'}
 
