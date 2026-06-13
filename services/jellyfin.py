@@ -261,8 +261,9 @@ class JellyfinService:
             nome_base = os.path.splitext(os.path.basename(caminho))[0]
 
             # Move todos os arquivos que compartilham o mesmo nome base
+            # (incluindo sufixos como -thumb.jpg, -fanart.jpg, .nfo, etc.)
             import glob as glob_mod
-            padrao = os.path.join(pasta_origem, f"{nome_base}.*")
+            padrao = os.path.join(pasta_origem, f"{nome_base}*")
             arquivos_relacionados = glob_mod.glob(padrao)
             arquivos_relacionados.sort()
 
@@ -295,8 +296,10 @@ class JellyfinService:
             pasta_origem = os.path.dirname(caminho)
             nome_base = os.path.splitext(os.path.basename(caminho))[0]
 
+            # Exclui todos os arquivos que começam com o mesmo nome base
+            # (incluindo sufixos como -thumb.jpg, -fanart.jpg, .nfo, etc.)
             import glob as glob_mod
-            padrao = os.path.join(pasta_origem, f"{nome_base}.*")
+            padrao = os.path.join(pasta_origem, f"{nome_base}*")
             arquivos_relacionados = glob_mod.glob(padrao)
 
             removidos = []
