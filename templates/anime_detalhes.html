@@ -29,6 +29,9 @@
         <a href="{{ url_for('editar_anime', anime_id=anime.id) }}" class="btn btn-primary">
             <i class="bi bi-pencil"></i> Editar
         </a>
+        <a href="{{ url_for('diagnostico_jellyfin', anime_id=anime.id) }}" class="btn btn-outline-info" title="Diagnóstico da integração com Jellyfin">
+            <i class="bi bi-activity"></i> Jellyfin
+        </a>
         <button class="btn btn-outline-danger" onclick="resetarAnime({{ anime.id }})" title="Limpar todos os episódios e logs (mantém o cadastro)">
             <i class="bi bi-trash"></i> Reset
         </button>

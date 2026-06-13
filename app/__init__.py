@@ -355,6 +355,20 @@ def detalhes_anime(anime_id):
     return render_template('anime_detalhes.html', anime=anime, episodios=episodios, logs=logs)
 
 
+@app.route('/animes/<int:anime_id>/diagnostico-jellyfin')
+def diagnostico_jellyfin(anime_id):
+    """Mostra diagnóstico da integração com Jellyfin para um anime."""
+    anime = db.get_anime(anime_id)
+    if not anime:
+        flash('Anime não encontrado!', 'error')
+        return redirect(url_for('listar_animes'))
+
+    from services.jellyfin import JellyfinService
+    jf = JellyfinService(db)
+    resultado = jf.diagnosticar_anime(anime)
+    return render_template('diagnostico_jellyfin.html', anime=anime, resultado=resultado)
+
+
 @app.route('/animes/<int:anime_id>/verificar', methods=['POST'])
 def verificar_anime_route(anime_id):
     """Verifica manualmente por novos episódios e atualiza URLs existentes."""

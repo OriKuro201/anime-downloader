@@ -415,6 +415,101 @@ class JellyfinService:
             'politica': anime.politica_exclusao
         }
 
+    def diagnosticar_anime(self, anime: Anime) -> Dict[str, Any]:
+        """Retorna informações detalhadas para diagnosticar problemas de integração."""
+        if not self.ativo:
+            return {'ok': False, 'erro': 'Integração Jellyfin não está ativa ou configurada'}
+
+        user_id = self.get_user_id()
+        if not user_id:
+            return {'ok': False, 'erro': 'Não foi possível obter o UserId do Jellyfin'}
+
+        # Testa conexão
+        conexao = self.testar_conexao()
+        if not conexao.get('ok'):
+            return {'ok': False, 'erro': conexao.get('error', 'Falha na conexão com Jellyfin')}
+
+        # Busca série
+        todas_series = self.get_todas_series(user_id)
+        candidatos = []
+        nome_normalizado = self._normalizar_nome(anime.nome)
+        for serie in todas_series:
+            score = self._similaridade(nome_normalizado, self._normalizar_nome(serie.get('Name', '')))
+            candidatos.append({'nome': serie.get('Name'), 'id': serie.get('Id'), 'score': round(score, 2)})
+        candidatos.sort(key=lambda x: x['score'], reverse=True)
+
+        serie = self.buscar_serie(anime.nome, user_id, anime)
+
+        if not serie:
+            return {
+                'ok': True,
+                'anime': anime.nome,
+                'conexao': conexao,
+                'serie_encontrada': False,
+                'jellyfin_id_salvo': anime.jellyfin_id,
+                'total_series_biblioteca': len(todas_series),
+                'top_candidatos': candidatos[:10],
+                'erro': 'Não encontrou série com similaridade >= 60%'
+            }
+
+        # Episódios
+        episodios = self.get_episodios_serie(serie['Id'], user_id)
+        assistidos = []
+        detalhes_episodios = []
+        for ep in episodios:
+            userdata = ep.get('UserData', {})
+            index = ep.get('IndexNumber')
+            path = ep.get('Path', '')
+            played = bool(userdata.get('Played'))
+            detalhes_episodios.append({
+                'numero': index,
+                'nome': ep.get('Name'),
+                'path': path,
+                'assistido': played,
+                'jellyfin_id': ep.get('Id')
+            })
+            if played and index is not None:
+                try:
+                    assistidos.append(int(index))
+                except (ValueError, TypeError):
+                    continue
+
+        # Verifica arquivos no disco
+        arquivos_na_pasta = []
+        pasta = anime.pasta_destino or DOWNLOADS_DIR
+        if pasta and os.path.exists(pasta):
+            try:
+                arquivos_na_pasta = sorted(os.listdir(pasta))
+            except Exception as e:
+                arquivos_na_pasta = [f'erro ao listar: {e}']
+
+        # Mapeia episódios assistidos com arquivos
+        arquivos_encontrados = []
+        for ep_num in sorted(assistidos):
+            caminho = self._caminho_arquivo_episodio(anime, ep_num)
+            arquivos_encontrados.append({
+                'episodio': ep_num,
+                'caminho': caminho,
+                'existe': bool(caminho and os.path.exists(caminho))
+            })
+
+        return {
+            'ok': True,
+            'anime': anime.nome,
+            'conexao': conexao,
+            'serie_encontrada': True,
+            'serie_nome': serie.get('Name'),
+            'serie_id': serie.get('Id'),
+            'jellyfin_id_salvo': anime.jellyfin_id,
+            'total_episodios': len(episodios),
+            'episodios_assistidos': sorted(assistidos),
+            'detalhes_episodios': detalhes_episodios,
+            'pasta_destino': pasta,
+            'arquivos_na_pasta': arquivos_na_pasta,
+            'arquivos_encontrados': arquivos_encontrados,
+            'politica_exclusao': anime.politica_exclusao
+        }
+
     def processar_todos(self) -> Dict[str, Any]:
         """Processa todos os animes ativos."""
         if not self.ativo:

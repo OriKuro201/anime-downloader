@@ -1,0 +1,181 @@
+{% extends "base.html" %}
+
+{% block title %}Diagnóstico Jellyfin - {{ anime.nome }}{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h2><i class="bi bi-activity"></i> Diagnóstico Jellyfin</h2>
+    <a href="{{ url_for('detalhes_anime', anime_id=anime.id) }}" class="btn btn-outline-secondary">
+        <i class="bi bi-arrow-left"></i> Voltar
+    </a>
+</div>
+
+<div class="card mb-4">
+    <div class="card-header">
+        <h5 class="mb-0">Anime: {{ anime.nome }}</h5>
+    </div>
+    <div class="card-body">
+        <p><strong>Pasta de destino:</strong> {{ anime.pasta_destino or 'Padrão' }}</p>
+        <p><strong>Temporada:</strong> {{ anime.temporada }}</p>
+        <p><strong>Episódio inicial:</strong> {{ anime.episodio_inicial }}</p>
+        <p><strong>Política pós-assistir:</strong> {{ anime.politica_exclusao }}</p>
+        <p><strong>Jellyfin ID salvo:</strong> {{ anime.jellyfin_id or 'Nenhum' }}</p>
+    </div>
+</div>
+
+{% if not resultado.ok %}
+<div class="alert alert-danger">
+    <h5>Erro no diagnóstico</h5>
+    <p>{{ resultado.erro }}</p>
+</div>
+{% else %}
+
+<div class="card mb-4">
+    <div class="card-header">
+        <h5 class="mb-0"><i class="bi bi-hdd-network"></i> Conexão com Jellyfin</h5>
+    </div>
+    <div class="card-body">
+        <p><strong>Servidor:</strong> {{ resultado.conexao.server_name }}</p>
+        <p><strong>Versão:</strong> {{ resultado.conexao.version }}</p>
+    </div>
+</div>
+
+<div class="card mb-4">
+    <div class="card-header">
+        <h5 class="mb-0"><i class="bi bi-search"></i> Busca da série</h5>
+    </div>
+    <div class="card-body">
+        {% if resultado.serie_encontrada %}
+            <div class="alert alert-success">
+                <strong>Série encontrada:</strong> {{ resultado.serie_nome }}<br>
+                <strong>ID:</strong> {{ resultado.serie_id }}
+            </div>
+        {% else %}
+            <div class="alert alert-warning">
+                <strong>Série NÃO encontrada</strong> com similaridade >= 60%.<br>
+                Total de séries na biblioteca: {{ resultado.total_series_biblioteca }}
+            </div>
+
+            <h6>Top candidatos encontrados:</h6>
+            <table class="table table-dark-custom">
+                <thead>
+                    <tr>
+                        <th>Nome</th>
+                        <th>Similaridade</th>
+                        <th>ID</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for cand in resultado.top_candidatos %}
+                    <tr>
+                        <td>{{ cand.nome }}</td>
+                        <td>{{ (cand.score * 100)|int }}%</td>
+                        <td><code>{{ cand.id }}</code></td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        {% endif %}
+    </div>
+</div>
+
+{% if resultado.serie_encontrada %}
+<div class="card mb-4">
+    <div class="card-header">
+        <h5 class="mb-0"><i class="bi bi-eye"></i> Episódios assistidos</h5>
+    </div>
+    <div class="card-body">
+        <p><strong>Total de episódios:</strong> {{ resultado.total_episodios }}</p>
+        <p><strong>Assistidos:</strong> {{ resultado.episodios_assistidos or 'Nenhum' }}</p>
+
+        {% if resultado.episodios_assistidos %}
+        <h6>Detalhes dos episódios:</h6>
+        <table class="table table-dark-custom">
+            <thead>
+                <tr>
+                    <th>Nº</th>
+                    <th>Nome</th>
+                    <th>Path no Jellyfin</th>
+                    <th>Assistido</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for ep in resultado.detalhes_episodios %}
+                <tr>
+                    <td>{{ ep.numero }}</td>
+                    <td>{{ ep.nome }}</td>
+                    <td><code>{{ ep.path or 'N/A' }}</code></td>
+                    <td>
+                        {% if ep.assistido %}
+                            <span class="badge bg-success">Sim</span>
+                        {% else %}
+                            <span class="badge bg-secondary">Não</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% endif %}
+    </div>
+</div>
+
+<div class="card mb-4">
+    <div class="card-header">
+        <h5 class="mb-0"><i class="bi bi-folder"></i> Arquivos no disco</h5>
+    </div>
+    <div class="card-body">
+        <p><strong>Pasta:</strong> {{ resultado.pasta_destino }}</p>
+
+        {% if resultado.arquivos_na_pasta %}
+        <h6>Arquivos encontrados:</h6>
+        <ul>
+            {% for arq in resultado.arquivos_na_pasta %}
+            <li><code>{{ arq }}</code></li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <div class="alert alert-warning">Nenhum arquivo encontrado na pasta.</div>
+        {% endif %}
+    </div>
+</div>
+
+<div class="card mb-4">
+    <div class="card-header">
+        <h5 class="mb-0"><i class="bi bi-link"></i> Mapeamento assistidos &rarr; arquivos</h5>
+    </div>
+    <div class="card-body">
+        {% if resultado.arquivos_encontrados %}
+        <table class="table table-dark-custom">
+            <thead>
+                <tr>
+                    <th>Episódio</th>
+                    <th>Caminho esperado</th>
+                    <th>Existe</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in resultado.arquivos_encontrados %}
+                <tr>
+                    <td>{{ item.episodio }}</td>
+                    <td><code>{{ item.caminho or 'Não encontrado' }}</code></td>
+                    <td>
+                        {% if item.existe %}
+                            <span class="badge bg-success">Sim</span>
+                        {% else %}
+                            <span class="badge bg-danger">Não</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <div class="alert alert-info">Nenhum episódio assistido para mapear.</div>
+        {% endif %}
+    </div>
+</div>
+{% endif %}
+
+{% endif %}
+{% endblock %}
