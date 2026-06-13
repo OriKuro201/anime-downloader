@@ -1,0 +1,271 @@
+# ========================================================n# COMANDOS DO TERMINAL - Anime Downloader# ========================================================n# Copie este arquivo para o servidor ou consulte aqui
+# Todos os comandos são para rodar no Ubuntu Server
+# ========================================================
+
+# ========================
+# 1. SERVIÇO SYSTEMD
+# ========================
+
+# Ver status do serviço (rodando? parado? erros?)
+sudo systemctl status anime-downloader
+
+# Iniciar o serviço
+sudo systemctl start anime-downloader
+
+# Parar o serviço
+sudo systemctl stop anime-downloader
+
+# Reiniciar o serviço
+sudo systemctl restart anime-downloader
+
+# Habilitar para iniciar automaticamente no boot
+sudo systemctl enable anime-downloader
+
+# Desabilitar de iniciar no boot
+sudo systemctl disable anime-downloader
+
+# Ver logs EM TEMPO REAL (follow)
+sudo journalctl -u anime-downloader -f
+
+# Ver últimas 50 linhas de log
+sudo journalctl -u anime-downloader -n 50 --no-pager
+
+# Ver logs desde o início do dia
+sudo journalctl -u anime-downloader --since today --no-pager
+
+# Ver logs entre datas
+sudo journalctl -u anime-downloader --since "2026-06-10 00:00" --until "2026-06-10 23:59" --no-pager
+
+# Ver logs só com erros (grep)
+sudo journalctl -u anime-downloader -n 100 --no-pager | grep -i "error\|erro\|falhou\|failed"
+
+# Limpar logs antigos do journal
+sudo journalctl --vacuum-time=7d
+
+# ========================
+# 2. PAINEL WEB / API
+# ========================
+
+# Verificar se o painel está respondendo
+curl http://localhost:5000
+
+# Health check (sites online, yt-dlp, rclone, versões)
+curl http://localhost:5000/api/health
+
+# Ver estatísticas gerais em JSON
+curl http://localhost:5000/api/stats
+
+# Ver lista de animes em JSON
+curl http://localhost:5000/api/animes
+
+# Ver episódios de um anime específico (troque o ID)
+curl http://localhost:5000/api/animes/1/episodios
+
+# Abrir o painel no navegador (do próprio servidor)
+# Use o IP do servidor no navegador: http://IP_DO_SERVIDOR:5000
+
+# ========================
+# 3. RODAR MANUALMENTE NA TELA (SEM SERVIÇO)
+# ========================
+
+# Entrar na pasta do projeto
+cd /home/carlos/anime-downloader
+
+# Ativar o venv
+source venv/bin/activate
+
+# Rodar o painel web manualmente (vai aparecer na tela)
+python main.py web
+
+# Rodar o monitoramento na tela (vai mostrar barras de progresso!)
+python main.py monitor
+
+# Rodar o bot do Telegram na tela
+python main.py telegram-bot
+
+# Baixar um anime direto da URL
+python main.py download "https://topanimes.net/animes/nome-do-anime/"
+
+# Adicionar um anime ao monitoramento
+python main.py add "https://topanimes.net/animes/nome-do-anime/"
+
+# Listar animes cadastrados
+python main.py list
+
+# Sair do venv
+deactivate
+
+# ========================
+# 4. BANCO DE DADOS (SQLite)
+# ========================
+
+# Entrar no banco de dados interativamente
+sqlite3 database/animes.db
+
+# Ver todos os animes
+sqlite3 database/animes.db "SELECT id, nome, site, ativo, ultimo_episodio_encontrado, ultimo_episodio_baixado FROM animes;"
+
+# Ver episódios de um anime (troque o ID)
+sqlite3 database/animes.db "SELECT numero, status_download, resolucao, tamanho_mb, m3u8_url FROM episodios WHERE anime_id=1;"
+
+# Ver quantos episódios por status
+sqlite3 database/animes.db "SELECT status_download, COUNT(*) FROM episodios GROUP BY status_download;"
+
+# Ver últimos erros
+sqlite3 database/animes.db "SELECT data, nivel, mensagem FROM logs WHERE nivel='error' ORDER BY data DESC LIMIT 10;"
+
+# Ver logs de um anime específico (troque o ID)
+sqlite3 database/animes.db "SELECT data, nivel, mensagem FROM logs WHERE anime_id=1 ORDER BY data DESC LIMIT 20;"
+
+# Atualizar status de um episódio para pendente (re-baixar)
+sqlite3 database/animes.db "UPDATE episodios SET status_download='pendente' WHERE anime_id=1 AND numero=5;"
+
+# Apagar um anime e todos os seus episódios/logs
+sqlite3 database/animes.db "DELETE FROM animes WHERE id=1;"
+
+# ========================
+# 5. CORREÇÕES E MANUTENÇÃO
+# ========================
+
+# Corrigir tudo (venv, banco, serviço, permissões) - RODE SEMPRE DEPOIS DE COPIAR ARQUIVOS
+sudo bash corrige_servico.sh
+
+# Corrigir só o banco de dados (paths, órfãos, estatísticas)
+cd /home/carlos/anime-downloader
+source venv/bin/activate
+python corrige_banco.py
+deactivate
+
+# Verificar permissões da pasta
+ls -la /home/carlos/anime-downloader
+
+# Corrigir permissões se necessário
+sudo chown -R carlos:carlos /home/carlos/anime-downloader
+chmod -R u+rwX /home/carlos/anime-downloader
+
+# Verificar se o venv está funcionando
+/home/carlos/anime-downloader/venv/bin/python -m yt_dlp --version
+
+# Recriar o venv do zero (se quebrar)
+cd /home/carlos/anime-downloader
+rm -rf venv
+python3 -m venv venv
+source venv/bin/activate
+pip install --upgrade pip
+pip install -r requirements.txt
+pip install -U yt-dlp
+deactivate
+
+# ========================
+# 6. RCLONE / GOOGLE DRIVE
+# ========================
+
+# Verificar se o GDrive está montado
+mount | grep gdrive
+
+# Ver conteúdo do GDrive montado
+ls -la "/mnt/gdrive/Dragflix/Lançamentos atuais"
+
+# Montar o GDrive manualmente (se não estiver montado)
+rclone mount gdrive: /mnt/gdrive --daemon --allow-other --vfs-cache-mode writes
+
+# Desmontar o GDrive
+fusermount -u /mnt/gdrive
+
+# Ver configurações do rclone
+rclone config show
+
+# Listar pastas do GDrive via rclone
+rclone ls gdrive:Dragflix
+
+# Verificar espaço usado no GDrive
+rclone size gdrive:
+
+# ========================
+# 7. YT-DLP / DOWNLOADS
+# ========================
+
+# Ver versão do yt-dlp
+yt-dlp --version
+
+# Ou via venv
+/home/carlos/anime-downloader/venv/bin/python -m yt_dlp --version
+
+# Testar download manual de uma URL
+yt-dlp -F "https://URL_DO_M3U8_AQUI"
+
+# Ver arquivos na pasta local (fallback)
+ls -la /home/carlos/anime-downloader/downloads
+
+# Ver tamanho da pasta de downloads
+sudo du -sh /home/carlos/anime-downloader/downloads
+
+# ========================
+# 8. REDE / PORTAS
+# ========================
+
+# Verificar se a porta 5000 está aberta
+sudo ss -tlnp | grep 5000
+# ou
+sudo netstat -tlnp | grep 5000
+
+# Ver processos Python rodando
+ps aux | grep python
+
+# Matar processo Python travado (use com cuidado!)
+kill -9 <PID_DO_PROCESSO>
+
+# Verificar IP do servidor
+hostname -I
+
+# ========================
+# 9. MONITORAMENTO DO SISTEMA
+# ========================
+
+# Ver uso de CPU/memória do processo
+top -p $(pgrep -f "anime-downloader")
+
+# Ou htop (mais bonito)
+htop
+
+# Ver espaço em disco
+sudo df -h
+
+# Ver espaço na pasta do projeto
+sudo du -sh /home/carlos/anime-downloader
+
+# Verificar se o ffmpeg está instalado
+ffmpeg -version | head -1
+
+# ========================
+# 10. SCRAPERS (TESTES)
+# ========================
+
+# Testar extração de m3u8 de um episódio do TopAnimes
+cd /home/carlos/anime-downloader
+source venv/bin/activate
+python teste_extracao.py "https://topanimes.net/episodio/nome-do-anime-episodio-1"
+
+# Testar velocidade de download do scraper
+python teste_velocidade.py
+
+# ========================
+# 11. BACKUP
+# ========================
+
+# Fazer backup do banco de dados
+cp /home/carlos/anime-downloader/database/animes.db /home/carlos/animes_backup_$(date +%Y%m%d).db
+
+# Backup da pasta do projeto inteira
+sudo tar -czf /home/carlos/anime-downloader_backup_$(date +%Y%m%d).tar.gz /home/carlos/anime-downloader
+
+# ========================
+# 12. AJUDA RÁPIDA
+# ========================
+
+# Ver ajuda do script principal
+python main.py help
+
+# Ver todas as rotas do Flask (debug)
+source venv/bin/activate
+python -c "from app import app; [print(r.rule, r.methods) for r in app.url_map.iter_rules()]"

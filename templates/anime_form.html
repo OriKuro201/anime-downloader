@@ -1,0 +1,206 @@
+{% extends "base.html" %}
+
+{% block title %}{{ 'Editar' if anime else 'Novo' }} Anime - Anime Downloader{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-8">
+        <div class="card">
+            <div class="card-header">
+                <h4 class="mb-0">
+                    <i class="bi {{ 'bi-pencil' if anime else 'bi-plus-lg' }}"></i>
+                    {{ 'Editar' if anime else 'Cadastrar Novo' }} Anime
+                </h4>
+            </div>
+            <div class="card-body">
+                <form method="POST" enctype="multipart/form-data">
+                    <div class="mb-3">
+                        <label for="nome" class="form-label">Nome do Anime *</label>
+                        <input type="text" class="form-control" id="nome" name="nome"
+                               value="{{ anime.nome if anime else '' }}" required>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="url" class="form-label">URL do Anime *</label>
+                        <input type="url" class="form-control" id="url" name="url"
+                               value="{{ anime.url if anime else '' }}" required
+                               placeholder="https://...">
+                        <div class="form-text text-muted">
+                            URL da página do anime ou do último episódio
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="site" class="form-label">Site de Origem</label>
+                        <select class="form-select" id="site" name="site">
+                            <option value="">-- Detectar automaticamente --</option>
+                            {% for dominio, nome in sites.items() %}
+                            <option value="{{ nome }}" {{ 'selected' if anime and anime.site == nome else '' }}>
+                                {{ dominio }}
+                            </option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="capa" class="form-label">Capa do Anime</label>
+                        {% if anime and anime.capa %}
+                        <div class="mb-2">
+                            <img src="{{ url_for('static', filename=anime.capa) }}" alt="Capa atual" style="max-height: 150px; border-radius: 8px;">
+                        </div>
+                        {% endif %}
+                        <input type="file" class="form-control" id="capa" name="capa" accept="image/*">
+                        <div class="form-text text-muted">
+                            Formatos: JPG, PNG, GIF, WebP (máx. 16MB)
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="temporada" class="form-label">Temporada</label>
+                        <select class="form-select" id="temporada" name="temporada" onchange="checkOutraTemporada(this)">
+                            <option value="01" {{ 'selected' if anime and anime.temporada == '01' else '' }}>Temporada 01</option>
+                            <option value="02" {{ 'selected' if anime and anime.temporada == '02' else '' }}>Temporada 02</option>
+                            <option value="03" {{ 'selected' if anime and anime.temporada == '03' else '' }}>Temporada 03</option>
+                            <option value="04" {{ 'selected' if anime and anime.temporada == '04' else '' }}>Temporada 04</option>
+                            <option value="05" {{ 'selected' if anime and anime.temporada == '05' else '' }}>Temporada 05</option>
+                            <option value="outra" {{ 'selected' if anime and anime.temporada not in ['01','02','03','04','05'] else '' }}>Outra</option>
+                        </select>
+                    </div>
+
+                    <div class="mb-3" id="outra_temporada_div" style="{{ 'display: none;' if not anime or anime.temporada in ['01','02','03','04','05'] else '' }}">
+                        <label for="temporada_custom" class="form-label">Número da Temporada</label>
+                        <input type="text" class="form-control" id="temporada_custom" name="temporada_custom"
+                               value="{{ anime.temporada if anime and anime.temporada not in ['01','02','03','04','05'] else '' }}"
+                               placeholder="Ex: 06, OVA, Especial">
+                        <div class="form-text text-muted">
+                            Digite o número da temporada (ex: 06) ou o nome (ex: OVA, Especial)
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="episodio_inicial" class="form-label">Iniciar a partir do episódio</label>
+                        <input type="number" class="form-control" id="episodio_inicial" name="episodio_inicial"
+                               value="{{ anime.episodio_inicial if anime else 1 }}"
+                               min="0" placeholder="1">
+                        <div class="form-text text-muted">
+                            Episódio inicial para cálculo do número. Ex: se for 35, o ep 1 do site vira ep 35 no arquivo.
+                            Use 0 para manter a numeração original do site (S01E00).
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="baixar_a_partir_do_ep" class="form-label">Baixar a partir do episódio</label>
+                        <input type="number" class="form-control" id="baixar_a_partir_do_ep" name="baixar_a_partir_do_ep"
+                               value="{{ anime.baixar_a_partir_do_ep if anime else 0 }}"
+                               min="0" placeholder="0">
+                        <div class="form-text text-muted">
+                            Se definido > 0, só vai baixar episódios a partir deste número (ignora episódios anteriores).
+                            Ex: coloque 7 para começar do episódio 7, ignorando os eps 1-6. Use 0 para baixar todos.
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Após assistir episódio:</label>
+                        <div class="form-check">
+                            <input class="form-check-input" type="radio" name="politica_exclusao" id="pol_penultimo"
+                                   value="{{ politica_penultimo }}"
+                                   {{ 'checked' if not anime or anime.politica_exclusao == politica_penultimo else '' }}>
+                            <label class="form-check-label" for="pol_penultimo">
+                                Excluir desde o penúltimo episódio
+                            </label>
+                        </div>
+                        <div class="form-check">
+                            <input class="form-check-input" type="radio" name="politica_exclusao" id="pol_ultimo"
+                                   value="{{ politica_ultimo }}"
+                                   {{ 'checked' if anime and anime.politica_exclusao == politica_ultimo else '' }}>
+                            <label class="form-check-label" for="pol_ultimo">
+                                Excluir desde o último episódio
+                            </label>
+                        </div>
+                        <div class="form-check">
+                            <input class="form-check-input" type="radio" name="politica_exclusao" id="pol_arquivar"
+                                   value="{{ politica_arquivar }}"
+                                   {{ 'checked' if anime and anime.politica_exclusao == politica_arquivar else '' }}>
+                            <label class="form-check-label" for="pol_arquivar">
+                                Não excluir (Arquivar no Google Drive)
+                            </label>
+                        </div>
+                        <div class="form-text text-muted">
+                            Define o que acontece com os episódios quando são marcados como assistidos no Jellyfin.
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="pasta_destino" class="form-label">Pasta de Destino</label>
+                        <input type="text" class="form-control" id="pasta_destino" name="pasta_destino"
+                               value="{{ anime.pasta_destino if anime else '' }}"
+                               placeholder="/mnt/gdrive/Dragflix/Lançamentos atuais (deixe em branco para pasta padrão)">
+                        <div class="form-text text-muted">
+                            Pasta onde os episódios serão salvos. Deixe em branco para usar a pasta padrão.
+                        </div>
+                    </div>
+
+                    <div class="mb-3 form-check">
+                        <input type="checkbox" class="form-check-input" id="ativo" name="ativo"
+                               {{ 'checked' if not anime or anime.ativo else '' }}>
+                        <label class="form-check-label" for="ativo">
+                            Ativo (será verificado automaticamente)
+                        </label>
+                    </div>
+
+                    <div class="d-flex gap-2">
+                        <button type="submit" class="btn btn-primary">
+                            <i class="bi bi-check-lg"></i> {{ 'Salvar' if anime else 'Cadastrar' }}
+                        </button>
+                        <a href="{{ url_for('listar_animes') }}" class="btn btn-outline-secondary">
+                            <i class="bi bi-x-lg"></i> Cancelar
+                        </a>
+
+                        {% if anime %}
+                        <button type="button" class="btn btn-danger ms-auto" onclick="confirmarExclusao()">
+                            <i class="bi bi-trash"></i> Excluir
+                        </button>
+                        {% endif %}
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+function checkOutraTemporada(select) {
+    const customDiv = document.getElementById('outra_temporada_div');
+    const customInput = document.getElementById('temporada_custom');
+    if (select.value === 'outra') {
+        customDiv.style.display = 'block';
+        customInput.required = true;
+    } else {
+        customDiv.style.display = 'none';
+        customInput.required = false;
+    }
+}
+
+// Inicializar estado no carregamento
+document.addEventListener('DOMContentLoaded', function() {
+    const select = document.getElementById('temporada');
+    if (select) {
+        checkOutraTemporada(select);
+    }
+});
+</script>
+
+{% if anime %}
+<script>
+function confirmarExclusao() {
+    if (confirm('Tem certeza que deseja excluir este anime?\nTodos os dados serão removidos.')) {
+        const form = document.createElement('form');
+        form.method = 'POST';
+        form.action = '{{ url_for("excluir_anime", anime_id=anime.id) }}';
+        document.body.appendChild(form);
+        form.submit();
+    }
+}
+</script>
+{% endif %}
+{% endblock %}

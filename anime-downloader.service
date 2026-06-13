@@ -1,0 +1,27 @@
+[Unit]
+Description=Anime Downloader - Sistema de Download de Animes
+After=network.target
+
+[Service]
+Type=simple
+User=carlos
+WorkingDirectory=/home/carlos/anime-downloader
+ExecStart=/home/carlos/anime-downloader/venv/bin/python3 /home/carlos/anime-downloader/main.py web
+Restart=on-failure
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=anime-downloader
+
+# Garante que o PATH inclua o venv (onde está o yt-dlp)
+Environment="PATH=/home/carlos/anime-downloader/venv/bin:/usr/local/bin:/usr/bin:/bin"
+Environment="FLASK_HOST=0.0.0.0"
+Environment="FLASK_PORT=5000"
+Environment="FLASK_DEBUG=False"
+# FORÇA o diretório de downloads para o Google Drive montado via rclone
+Environment="DOWNLOADS_DIR=/mnt/gdrive/Dragflix/Lançamentos atuais"
+# IMPORTANTE: Troque para uma chave secreta segura!
+Environment="FLASK_SECRET_KEY=anime-downloader-secret-key-change-in-production"
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,365 @@
+{% extends "base.html" %}
+
+{% block title %}{{ anime.nome }} - Anime Downloader{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <div class="d-flex align-items-center gap-3">
+        {% if anime.capa %}
+        <img src="{{ url_for('static', filename=anime.capa) }}" alt="" style="width: 80px; height: 120px; object-fit: cover; border-radius: 8px;">
+        {% endif %}
+        <div>
+            <h2 class="mb-0">{{ anime.nome }}</h2>
+            <span class="status-badge {{ 'status-ativo' if anime.ativo else 'status-inativo' }}">
+                {{ 'Ativo' if anime.ativo else 'Inativo' }}
+            </span>
+            <span class="badge bg-secondary ms-2">{{ anime.site }}</span>
+        </div>
+    </div>
+    <div class="d-flex gap-2">
+        <button class="btn btn-success" onclick="verificarAnime({{ anime.id }})">
+            <i class="bi bi-arrow-repeat"></i> Verificar
+        </button>
+        <button class="btn btn-info" onclick="verificarArquivos({{ anime.id }})" title="Verifica arquivos já baixados no GDrive sem acessar o site">
+            <i class="bi bi-folder-check"></i> Verificar arquivos
+        </button>
+        <button class="btn btn-warning" onclick="baixarPendentes({{ anime.id }})">
+            <i class="bi bi-download"></i> Baixar Pendentes
+        </button>
+        <a href="{{ url_for('editar_anime', anime_id=anime.id) }}" class="btn btn-primary">
+            <i class="bi bi-pencil"></i> Editar
+        </a>
+        <button class="btn btn-outline-danger" onclick="resetarAnime({{ anime.id }})" title="Limpar todos os episódios e logs (mantém o cadastro)">
+            <i class="bi bi-trash"></i> Reset
+        </button>
+    </div>
+</div>
+
+<div class="row g-4 mb-4">
+    <div class="col-md-4">
+        <div class="card">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="bi bi-info-circle"></i> Informações</h5>
+            </div>
+            <div class="card-body">
+                <p><strong>URL:</strong> <a href="{{ anime.url }}" target="_blank" class="text-light">{{ anime.url[:50] }}...</a></p>
+                <p><strong>Site:</strong> {{ anime.site }}</p>
+                <p><strong>Pasta de destino:</strong> {{ anime.pasta_destino or 'Padrão' }}</p>
+                <p><strong>Cadastrado em:</strong> {{ anime.criado_em[:16] if anime.criado_em else '-' }}</p>
+                <p><strong>Última atualização:</strong> {{ anime.atualizado_em[:16] if anime.atualizado_em else '-' }}</p>
+            </div>
+        </div>
+
+        <div class="card mt-3">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="bi bi-activity"></i> Status</h5>
+            </div>
+            <div class="card-body">
+                <p><strong>Temporada:</strong> {{ 'Temporada ' + anime.temporada if anime.temporada.isdigit() else anime.temporada }}</p>
+                <p><strong>Último episódio encontrado:</strong> #{{ anime.ultimo_episodio_encontrado or '-' }}</p>
+                <p><strong>Último episódio baixado:</strong> #{{ anime.ultimo_episodio_baixado or '-' }}</p>
+                <p><strong>Total de episódios no banco:</strong> {{ episodios|length }}</p>
+                <p><strong>Após assistir:</strong>
+                    {% if anime.politica_exclusao == 'penultimo' %}
+                        Excluir desde o penúltimo episódio
+                    {% elif anime.politica_exclusao == 'ultimo' %}
+                        Excluir desde o último episódio
+                    {% elif anime.politica_exclusao == 'arquivar' %}
+                        Não excluir (Arquivar no Google Drive)
+                    {% else %}
+                        Excluir desde o penúltimo episódio
+                    {% endif %}
+                </p>
+                {% if anime.episodio_inicial > 1 %}
+                <p><strong>Episódio inicial:</strong> #{{ anime.episodio_inicial }}</p>
+                <p><small class="text-muted">Ex: Ep 1 do site = Ep {{ anime.episodio_inicial }} do arquivo</small></p>
+                {% endif %}
+                <p><small class="text-muted">Formato: {{ anime.nome }} - S{{ anime.temporada }}E{% if anime.episodio_inicial > 1 %}{{ '%02d' | format(anime.episodio_inicial) }}{% else %}{{ 'XX' }}{% endif %}</small></p>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-md-8">
+        <div class="card">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="bi bi-collection-play"></i> Episódios</h5>
+            </div>
+            <div class="card-body p-0">
+                {% if episodios %}
+                <div class="table-responsive">
+                    <table class="table table-dark-custom mb-0">
+                        <thead>
+                            <tr>
+                                <th>#</th>
+                                <th>Status</th>
+                                <th>Resolução / Tamanho</th>
+                                <th>Metadados do Vídeo</th>
+                                <th>Download</th>
+                                <th>Ações</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for ep in episodios|sort(attribute='numero', reverse=true) %}
+                            {% set ep_arquivo = ep.numero + (anime.episodio_inicial - 1) %}
+                            <tr>
+                                <td>
+                                    {% if anime.episodio_inicial > 1 %}
+                                        {{ ep.numero }} <span class="text-muted">({{ ep_arquivo }})</span>
+                                    {% else %}
+                                        {{ ep.numero }}
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    <span class="status-badge status-{{ ep.status_download }}">
+                                        {{ ep.status_download|title }}
+                                    </span>
+                                </td>
+                                <td>
+                                    <div>{{ ep.resolucao or '-' }}</div>
+                                    <div class="text-muted small">{{ "%.1f"|format(ep.tamanho_mb) }} MB</div>
+                                </td>
+                                <td>
+                                    {% if ep.status_download == 'completo' %}
+                                        <div class="small">
+                                            {% if ep.duracao %}<span class="badge bg-secondary me-1">{{ ep.duracao }}</span>{% endif %}
+                                            {% if ep.proporcao %}<span class="badge bg-secondary me-1">{{ ep.proporcao }}</span>{% endif %}
+                                            {% if ep.fps %}<span class="badge bg-secondary me-1">{{ ep.fps }} FPS</span>{% endif %}
+                                        </div>
+                                        <div class="small mt-1">
+                                            {% if ep.codec_video %}<span class="badge bg-dark me-1">V: {{ ep.codec_video }}</span>{% endif %}
+                                            {% if ep.codec_audio %}<span class="badge bg-dark me-1">A: {{ ep.codec_audio }}</span>{% endif %}
+                                            {% if ep.bitrate %}<span class="badge bg-dark me-1">{{ ep.bitrate }}</span>{% endif %}
+                                        </div>
+                                        {% if not ep.duracao and not ep.codec_video %}
+                                            <span class="text-muted small">Metadados não extraídos</span>
+                                        {% endif %}
+                                    {% else %}
+                                        <span class="text-muted small">-</span>
+                                    {% endif %}
+                                </td>
+                                <td>{{ ep.data_download[:10] if ep.data_download else '-' }}</td>
+                                <td>
+                                    <div class="d-flex gap-1">
+                                        {% if ep.status_download != 'completo' %}
+                                        <button class="btn btn-sm btn-success" onclick="baixarEpisodio({{ ep.id }})" title="Baixar">
+                                            <i class="bi bi-download"></i>
+                                        </button>
+                                        {% endif %}
+                                        {% if ep.status_download == 'erro' or not ep.m3u8_url %}
+                                        <button class="btn btn-sm btn-warning" onclick="reprocessar({{ ep.id }})" title="Reprocessar">
+                                            <i class="bi bi-arrow-clockwise"></i>
+                                        </button>
+                                        {% endif %}
+                                    </div>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% else %}
+                <div class="text-center py-4 text-muted">
+                    <i class="bi bi-inbox fs-1"></i>
+                    <p class="mt-2">Nenhum episódio cadastrado</p>
+                    <button class="btn btn-primary" onclick="verificarAnime({{ anime.id }})">
+                        <i class="bi bi-arrow-repeat"></i> Verificar Agora
+                    </button>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <h5 class="mb-0"><i class="bi bi-journal-text"></i> Logs Recentes</h5>
+        <a href="{{ url_for('ver_logs') }}?anime_id={{ anime.id }}" class="btn btn-sm btn-outline-light">Ver todos</a>
+    </div>
+    <div class="card-body p-0">
+        {% if logs %}
+        <table class="table table-dark-custom mb-0">
+            <tbody>
+                {% for log in logs %}
+                <tr>
+                    <td class="text-nowrap" style="width: 150px;">{{ log.data[:16] if log.data else '-' }}</td>
+                    <td class="text-nowrap" style="width: 100px;">
+                        <span class="badge bg-{{ 'danger' if log.nivel == 'error' else 'warning' if log.nivel == 'warning' else 'info' }}">
+                            {{ log.nivel|upper }}
+                        </span>
+                    </td>
+                    <td>{{ log.mensagem }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <div class="text-center py-3 text-muted">
+            <p class="mb-0">Nenhum log recente</p>
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+<script>
+async function verificarArquivos(id) {
+    const btn = event.target.closest('button');
+    const originalText = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<i class="bi bi-hourglass-split"></i> Verificando arquivos...';
+
+    try {
+        const response = await fetch(`/animes/${id}/verificar-arquivos`, { method: 'POST' });
+        const data = await response.json();
+
+        if (data.success) {
+            let msg = 'Verificação de arquivos concluída!';
+            if (data.encontrados > 0) {
+                msg += `\n${data.encontrados} episódio(s) encontrado(s) na pasta.`;
+            } else {
+                msg += '\nNenhum arquivo novo encontrado na pasta.';
+            }
+            alert(msg);
+            location.reload();
+        } else {
+            alert('Erro: ' + (data.error || 'Erro desconhecido'));
+        }
+    } catch (error) {
+        alert('Erro na requisição: ' + error.message);
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = originalText;
+    }
+}
+
+async function verificarAnime(id) {
+    const btn = event.target.closest('button');
+    const originalText = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<i class="bi bi-hourglass-split"></i> Verificando...';
+
+    try {
+        const response = await fetch(`/animes/${id}/verificar`, { method: 'POST' });
+        const data = await response.json();
+
+        if (data.success) {
+            let msg = 'Verificação concluída!';
+            if (data.novos > 0) {
+                msg += `\n${data.novos} novo(s) episódio(s) encontrado(s).`;
+            } else {
+                msg += '\nNenhum episódio novo.';
+            }
+            msg += '\n\nURLs dos episódios existentes foram atualizadas.';
+            alert(msg);
+            location.reload();
+        } else {
+            alert('Erro: ' + (data.error || 'Erro desconhecido'));
+        }
+    } catch (error) {
+        alert('Erro na requisição: ' + error.message);
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = originalText;
+    }
+}
+
+async function baixarPendentes(id) {
+    const btn = event.target.closest('button');
+    const originalText = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<i class="bi bi-hourglass-split"></i> Baixando...';
+
+    try {
+        console.log(`[Download] Iniciando download de pendentes do anime ${id}...`);
+        const response = await fetch(`/animes/${id}/baixar`, { method: 'POST' });
+        const data = await response.json();
+        
+        console.log('[Download] Resposta:', data);
+
+        if (data.success) {
+            alert(`${data.baixados} episódio(s) baixado(s) com sucesso!`);
+            location.reload();
+        } else {
+            console.error('[Download] Erro:', data.error);
+            // Mostra apenas a primeira linha do erro no alert, o resto no console
+            const errorMsg = data.error || 'Erro desconhecido';
+            const errorLines = errorMsg.split ? errorMsg.split('\n') : [errorMsg];
+            const shortError = errorLines[0];
+            alert('Erro: ' + shortError + '\n\nVerifique o console (F12) para detalhes completos.');
+        }
+    } catch (error) {
+        console.error('[Download] Erro na requisição:', error);
+        alert('Erro na requisição: ' + error.message);
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = originalText;
+    }
+}
+
+async function baixarEpisodio(id) {
+    try {
+        console.log(`[Download] Iniciando download do episódio ${id}...`);
+        const response = await fetch(`/episodios/${id}/baixar`, { method: 'POST' });
+        const data = await response.json();
+        
+        console.log('[Download] Resposta:', data);
+
+        if (data.success) {
+            alert('Episódio baixado com sucesso!');
+            location.reload();
+        } else {
+            console.error('[Download] Erro:', data.error);
+            // Mostra apenas a primeira linha do erro no alert, o resto no console
+            const errorMsg = data.error || 'Erro desconhecido';
+            const errorLines = errorMsg.split ? errorMsg.split('\n') : [errorMsg];
+            const shortError = errorLines[0];
+            alert('Erro: ' + shortError + '\n\nVerifique o console (F12) para detalhes completos.');
+        }
+    } catch (error) {
+        console.error('[Download] Erro na requisição:', error);
+        alert('Erro na requisição: ' + error.message);
+    }
+}
+
+async function reprocessar(id) {
+    try {
+        const response = await fetch(`/episodios/${id}/reprocessar`, { method: 'POST' });
+        const data = await response.json();
+
+        if (data.success) {
+            alert('Episódio reprocessado com sucesso!');
+            location.reload();
+        } else {
+            alert('Erro: ' + (data.error || 'Erro desconhecido'));
+        }
+    } catch (error) {
+        alert('Erro na requisição: ' + error.message);
+    }
+}
+
+async function resetarAnime(id) {
+    if (!confirm('⚠️ ATENÇÃO!\n\nIsso irá:\n- Excluir TODOS os episódios cadastrados\n- Excluir TODOS os logs\n- Resetar as estatísticas\n\nO cadastro do anime será mantido.\n\nDeseja continuar?')) {
+        return;
+    }
+
+    const btn = event.target.closest('button');
+    const originalText = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<i class="bi bi-hourglass-split"></i> Resetando...';
+
+    try {
+        const response = await fetch(`/animes/${id}/reset`, { method: 'POST' });
+        if (response.redirected) {
+            window.location.href = response.url;
+        } else {
+            alert('Dados resetados com sucesso!');
+            location.reload();
+        }
+    } catch (error) {
+        alert('Erro na requisição: ' + error.message);
+        btn.disabled = false;
+        btn.innerHTML = originalText;
+    }
+}
+</script>
+{% endblock %}

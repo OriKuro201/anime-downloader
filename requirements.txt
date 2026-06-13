@@ -1,0 +1,16 @@
+# Anime Downloader 2
+# Sistema de Download de Animes com Painel Web
+
+# Framework Web
+Flask>=2.0.0
+Werkzeug>=2.0.0
+
+# Scraping
+requests>=2.25.0
+beautifulsoup4>=4.9.0
+
+# Utilitários
+lxml>=4.6.0
+
+# Opcional - Para melhor performance
+# gunicorn>=20.0.0  # Para produção com WSGI

@@ -1,0 +1,237 @@
+{% extends "base.html" %}
+
+{% block title %}Configurações - Anime Downloader{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h2><i class="bi bi-gear"></i> Configurações</h2>
+</div>
+
+<form method="POST" action="{{ url_for('configuracoes') }}">
+    <div class="row g-4">
+        <!-- Agendamento -->
+        <div class="col-md-6">
+            <div class="card h-100">
+                <div class="card-header">
+                    <h5 class="mb-0"><i class="bi bi-clock"></i> Agendamento</h5>
+                </div>
+                <div class="card-body">
+                    <div class="mb-3">
+                        <label class="form-label">Modo de execução</label>
+                        <div class="form-check">
+                            <input class="form-check-input" type="radio" name="modo_agendamento" id="modo_intervalo"
+                                   value="intervalo" {{ 'checked' if configs.get('modo_agendamento', 'intervalo') == 'intervalo' else '' }}
+                                   onchange="toggleModo()">
+                            <label class="form-check-label" for="modo_intervalo">
+                                Intervalo automático
+                            </label>
+                        </div>
+                        <div class="form-check">
+                            <input class="form-check-input" type="radio" name="modo_agendamento" id="modo_horarios"
+                                   value="horarios" {{ 'checked' if configs.get('modo_agendamento') == 'horarios' else '' }}
+                                   onchange="toggleModo()">
+                            <label class="form-check-label" for="modo_horarios">
+                                Horários agendados
+                            </label>
+                        </div>
+                    </div>
+
+                    <div id="config_intervalo" class="mb-3">
+                        <label for="intervalo_minutos" class="form-label">Intervalo</label>
+                        <select class="form-select" id="intervalo_minutos" name="intervalo_minutos">
+                            <option value="5" {{ 'selected' if configs.get('intervalo_minutos', '30') == '5' else '' }}>5 minutos</option>
+                            <option value="10" {{ 'selected' if configs.get('intervalo_minutos', '30') == '10' else '' }}>10 minutos</option>
+                            <option value="15" {{ 'selected' if configs.get('intervalo_minutos', '30') == '15' else '' }}>15 minutos</option>
+                            <option value="30" {{ 'selected' if configs.get('intervalo_minutos', '30') == '30' else '' }}>30 minutos</option>
+                            <option value="60" {{ 'selected' if configs.get('intervalo_minutos', '30') == '60' else '' }}>1 hora</option>
+                            <option value="120" {{ 'selected' if configs.get('intervalo_minutos', '30') == '120' else '' }}>2 horas</option>
+                            <option value="360" {{ 'selected' if configs.get('intervalo_minutos', '30') == '360' else '' }}>6 horas</option>
+                            <option value="720" {{ 'selected' if configs.get('intervalo_minutos', '30') == '720' else '' }}>12 horas</option>
+                            <option value="1440" {{ 'selected' if configs.get('intervalo_minutos', '30') == '1440' else '' }}>24 horas</option>
+                        </select>
+                    </div>
+
+                    <div id="config_horarios" class="mb-3" style="display: none;">
+                        <label class="form-label">Horários programados</label>
+                        <ul class="list-group mb-3" id="listaHorarios">
+                            {% if horarios %}
+                                {% for h in horarios %}
+                                <li class="list-group-item d-flex justify-content-between align-items-center">
+                                    {{ h.horario }}
+                                    <button type="button" class="btn btn-sm btn-danger" onclick="excluirHorario({{ h.id }}, '{{ h.horario }}')">
+                                        <i class="bi bi-trash"></i>
+                                    </button>
+                                </li>
+                                {% endfor %}
+                            {% else %}
+                                <li class="list-group-item text-muted">Nenhum horário configurado</li>
+                            {% endif %}
+                        </ul>
+                        <div class="input-group">
+                            <input type="time" class="form-control" id="novo_horario">
+                            <button type="button" class="btn btn-outline-primary" onclick="adicionarHorario()">
+                                <i class="bi bi-plus-lg"></i> Adicionar
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Jellyfin -->
+        <div class="col-md-6">
+            <div class="card h-100">
+                <div class="card-header">
+                    <h5 class="mb-0"><i class="bi bi-tv"></i> Jellyfin</h5>
+                </div>
+                <div class="card-body">
+                    <div class="mb-3 form-check">
+                        <input type="checkbox" class="form-check-input" id="jellyfin_ativo" name="jellyfin_ativo"
+                               {{ 'checked' if jellyfin.ativo else '' }}>
+                        <label class="form-check-label" for="jellyfin_ativo">
+                            Ativar integração com Jellyfin
+                        </label>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="jellyfin_url" class="form-label">URL do servidor</label>
+                        <input type="url" class="form-control" id="jellyfin_url" name="jellyfin_url"
+                               value="{{ jellyfin.url }}" placeholder="http://192.168.0.10:8096">
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="jellyfin_api_key" class="form-label">API Key</label>
+                        <input type="text" class="form-control" id="jellyfin_api_key" name="jellyfin_api_key"
+                               value="{{ jellyfin.api_key }}" placeholder="Sua API Key do Jellyfin">
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="jellyfin_biblioteca_id" class="form-label">ID da Biblioteca (opcional)</label>
+                        <input type="text" class="form-control" id="jellyfin_biblioteca_id" name="jellyfin_biblioteca_id"
+                               value="{{ jellyfin.biblioteca_id }}" placeholder="ID da biblioteca de animes">
+                    </div>
+
+                    <div class="d-flex gap-2">
+                        <button type="button" class="btn btn-outline-info" onclick="testarJellyfin()">
+                            <i class="bi bi-wifi"></i> Testar conexão
+                        </button>
+                        <button type="button" class="btn btn-outline-warning" onclick="processarJellyfin()">
+                            <i class="bi bi-play"></i> Processar agora
+                        </button>
+                    </div>
+                    <div id="jellyfinResult" class="mt-2 small"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Arquivamento -->
+        <div class="col-md-12">
+            <div class="card">
+                <div class="card-header">
+                    <h5 class="mb-0"><i class="bi bi-archive"></i> Arquivamento</h5>
+                </div>
+                <div class="card-body">
+                    <div class="mb-3">
+                        <label for="pasta_arquivo" class="form-label">Pasta de arquivo para episódios assistidos</label>
+                        <input type="text" class="form-control" id="pasta_arquivo" name="pasta_arquivo"
+                               value="{{ configs.get('pasta_arquivo', arquivo_padrao) }}"
+                               placeholder="/DATA/Media/Arquivo">
+                        <div class="form-text text-muted">
+                            Episódios assistidos com política "Não excluir" serão movidos para esta pasta.
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="mt-4">
+        <button type="submit" class="btn btn-primary btn-lg">
+            <i class="bi bi-check-lg"></i> Salvar Configurações
+        </button>
+    </div>
+</form>
+
+<script>
+function toggleModo() {
+    const modoIntervalo = document.getElementById('modo_intervalo').checked;
+    document.getElementById('config_intervalo').style.display = modoIntervalo ? 'block' : 'none';
+    document.getElementById('config_horarios').style.display = modoIntervalo ? 'none' : 'block';
+}
+
+async function adicionarHorario() {
+    const input = document.getElementById('novo_horario');
+    const horario = input.value;
+    if (!horario) {
+        alert('Selecione um horário.');
+        return;
+    }
+
+    const formData = new FormData();
+    formData.append('horario', horario);
+
+    try {
+        const response = await fetch('/configuracoes/horarios', { method: 'POST', body: formData });
+        const data = await response.json();
+        if (data.success) {
+            location.reload();
+        } else {
+            alert('Erro: ' + (data.error || 'Erro desconhecido'));
+        }
+    } catch (error) {
+        alert('Erro na requisição: ' + error.message);
+    }
+}
+
+async function excluirHorario(id, horario) {
+    if (!confirm(`Remover horário ${horario}?`)) return;
+    try {
+        const response = await fetch(`/configuracoes/horarios/${id}/excluir`, { method: 'POST' });
+        const data = await response.json();
+        if (data.success) {
+            location.reload();
+        } else {
+            alert('Erro: ' + (data.error || 'Erro desconhecido'));
+        }
+    } catch (error) {
+        alert('Erro na requisição: ' + error.message);
+    }
+}
+
+async function testarJellyfin() {
+    const resultDiv = document.getElementById('jellyfinResult');
+    resultDiv.innerHTML = '<span class="text-info">Testando...</span>';
+    try {
+        const response = await fetch('/configuracoes/testar-jellyfin', { method: 'POST' });
+        const data = await response.json();
+        if (data.ok) {
+            resultDiv.innerHTML = `<span class="text-success">Conectado! ${data.server_name} (${data.version})</span>`;
+        } else {
+            resultDiv.innerHTML = `<span class="text-danger">Falha: ${data.error}</span>`;
+        }
+    } catch (error) {
+        resultDiv.innerHTML = `<span class="text-danger">Erro: ${error.message}</span>`;
+    }
+}
+
+async function processarJellyfin() {
+    const resultDiv = document.getElementById('jellyfinResult');
+    resultDiv.innerHTML = '<span class="text-info">Processando...</span>';
+    try {
+        const response = await fetch('/configuracoes/processar-jellyfin', { method: 'POST' });
+        const data = await response.json();
+        if (data.ok) {
+            const total = data.resultados.reduce((acc, r) => acc + (r.processados || 0), 0);
+            resultDiv.innerHTML = `<span class="text-success">Processado! ${total} episódio(s) afetado(s).</span>`;
+        } else {
+            resultDiv.innerHTML = `<span class="text-danger">Falha: ${data.error}</span>`;
+        }
+    } catch (error) {
+        resultDiv.innerHTML = `<span class="text-danger">Erro: ${error.message}</span>`;
+    }
+}
+
+// Inicializa estado do modo
+ toggleModo();
+</script>
+{% endblock %}
