@@ -267,6 +267,17 @@ class DatabaseManager:
                 )
             """)
 
+            # Tabela de exceções de mapeamento (séries desvinculadas manualmente)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS mapeamento_excecoes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    jellyfin_id TEXT NOT NULL,
+                    anime_id INTEGER NOT NULL,
+                    data TEXT DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(jellyfin_id, anime_id)
+                )
+            """)
+
             conn.commit()
 
     # ===== Operações com Animes =====
@@ -511,6 +522,59 @@ class DatabaseManager:
             cursor = conn.cursor()
             cursor.execute('SELECT 1 FROM episodios_processados WHERE anime_id = ? AND numero = ?', (anime_id, numero))
             return cursor.fetchone() is not None
+
+    # ===== Exceções de Mapeamento Jellyfin =====
+
+    def add_mapeamento_excecao(self, jellyfin_id: str, anime_id: int) -> bool:
+        """Registra que uma série do Jellyfin não deve ser mapeada automaticamente para um anime."""
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute("""
+                    INSERT INTO mapeamento_excecoes (jellyfin_id, anime_id, data)
+                    VALUES (?, ?, CURRENT_TIMESTAMP)
+                    ON CONFLICT(jellyfin_id, anime_id) DO UPDATE SET
+                        data = CURRENT_TIMESTAMP
+                """, (jellyfin_id, anime_id))
+                conn.commit()
+                return True
+        except Exception as e:
+            print(f"[ERRO] add_mapeamento_excecao: {e}")
+            return False
+
+    def is_mapeamento_excecao(self, jellyfin_id: str, anime_id: int) -> bool:
+        """Verifica se uma série do Jellyfin está na lista de exceções para um anime."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                'SELECT 1 FROM mapeamento_excecoes WHERE jellyfin_id = ? AND anime_id = ?',
+                (jellyfin_id, anime_id)
+            )
+            return cursor.fetchone() is not None
+
+    def delete_mapeamento_excecao(self, jellyfin_id: str, anime_id: int) -> bool:
+        """Remove uma exceção de mapeamento."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                'DELETE FROM mapeamento_excecoes WHERE jellyfin_id = ? AND anime_id = ?',
+                (jellyfin_id, anime_id)
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+
+    def get_mapeamento_excecoes(self, jellyfin_id: str = None) -> List[Dict[str, Any]]:
+        """Retorna exceções de mapeamento, opcionalmente filtradas por jellyfin_id."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            if jellyfin_id:
+                cursor.execute(
+                    'SELECT * FROM mapeamento_excecoes WHERE jellyfin_id = ? ORDER BY data DESC',
+                    (jellyfin_id,)
+                )
+            else:
+                cursor.execute('SELECT * FROM mapeamento_excecoes ORDER BY data DESC')
+            return [dict(row) for row in cursor.fetchall()]
 
     def get_episodios_processados(self, anime_id: int = None) -> List[Dict[str, Any]]:
         with self._get_connection() as conn:

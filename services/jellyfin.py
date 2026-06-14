@@ -188,8 +188,8 @@ class JellyfinService:
                 melhor_score = score
                 melhor_item = item
 
-        # Só aceita correspondência com pelo menos 40% de similaridade
-        if melhor_item and melhor_score >= 0.4:
+        # Só aceita correspondência com pelo menos 60% de similaridade
+        if melhor_item and melhor_score >= 0.6:
             self._log(
                 f"Série encontrada por similaridade ({melhor_score:.0%}): '{melhor_item.get('Name')}'",
                 'info'
@@ -198,7 +198,7 @@ class JellyfinService:
             return melhor_item
 
         self._log(
-            f"Nenhuma série do Jellyfin parece ser '{nome}'. Melhor similaridade: {melhor_score:.0%} (limite: 40%)",
+            f"Nenhuma série do Jellyfin parece ser '{nome}'. Melhor similaridade: {melhor_score:.0%} (limite: 60%)",
             'warning'
         )
         return None
@@ -526,7 +526,7 @@ class JellyfinService:
                 'top_candidatos': candidatos[:10],
                 'todas_series': todas_series_simples,
                 'animes_disponiveis': animes_disponiveis,
-                'erro': 'Não encontrou série com similaridade >= 40%'
+                'erro': 'Não encontrou série com similaridade >= 60%'
             }
 
         # Episódios
@@ -623,14 +623,16 @@ class JellyfinService:
             tipo_mapeamento = 'manual' if anime else None
             score = None
 
-            # Se não, tenta mapear por nome exato
+            # Se não, tenta mapear por nome exato (respeitando exceções de desvinculação)
             if not anime:
                 anime = animes_por_nome.get(serie_name_lower)
+                if anime and self.db.is_mapeamento_excecao(serie_id, anime.id):
+                    anime = None
                 if anime:
                     tipo_mapeamento = 'nome_exato'
                     self._salvar_jellyfin_id(anime, serie_id)
 
-            # Se não, tenta fuzzy
+            # Se não, tenta fuzzy (respeitando exceções de desvinculação)
             if not anime:
                 nome_normalizado = self._normalizar_nome(serie_name)
                 melhor_anime = None
@@ -644,7 +646,7 @@ class JellyfinService:
                         melhor_score = score_local
                         melhor_anime = a
 
-                if melhor_anime and melhor_score >= 0.4:
+                if melhor_anime and melhor_score >= 0.6 and not self.db.is_mapeamento_excecao(serie_id, melhor_anime.id):
                     anime = melhor_anime
                     tipo_mapeamento = 'fuzzy'
                     score = melhor_score

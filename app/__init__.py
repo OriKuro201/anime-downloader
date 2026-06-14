@@ -753,6 +753,8 @@ def desvincular_jellyfin():
     jellyfin_id_anterior = anime.jellyfin_id
     anime.jellyfin_id = ''
     db.update_anime(anime)
+    # Registra exceção para evitar remapeamento automático desta série para este anime
+    db.add_mapeamento_excecao(jellyfin_id_anterior, anime.id)
     db.add_log(
         f"Vínculo Jellyfin removido de '{anime.nome}' (jellyfin_id: {jellyfin_id_anterior})",
         'info',

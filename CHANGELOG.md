@@ -6,6 +6,22 @@
 
 ---
 
+## [1.2.3] - 2026-06-14
+
+### Mapeamento Jellyfin
+- Voltado o limite de similaridade para **60%** (era 40% temporariamente).
+- Ao desvincular uma série, ela agora **volta para "Não mapeados"** corretamente.
+- Criada tabela `mapeamento_excecoes` para impedir que séries desvinculadas sejam remapeadas automaticamente pelo mesmo anime.
+- O mapeamento automático por nome exato/fuzzy respeita as exceções de desvinculação.
+
+### Arquivos alterados
+- `services/jellyfin.py`
+- `database/models.py`
+- `app/__init__.py`
+- `CHANGELOG.md`
+
+---
+
 ## [1.2.2] - 2026-06-14
 
 ### Mapeamento Jellyfin
