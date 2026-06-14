@@ -6,6 +6,19 @@
 
 ---
 
+## [1.2.1] - 2026-06-14
+
+### Mapeamento Jellyfin
+- Adicionado botão **Desvincular** na tabela de séries mapeadas.
+- Rota `/mapeamento-jellyfin/desvincular` remove o `jellyfin_id` do anime local, permitindo corrigir mapeamentos feitos com similaridade baixa.
+
+### Arquivos alterados
+- `app/__init__.py`
+- `templates/mapeamento_jellyfin.html`
+- `CHANGELOG.md`
+
+---
+
 ## [1.2.0] - 2026-06-14
 
 ### Mapeamento Jellyfin

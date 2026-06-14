@@ -102,6 +102,7 @@
                     <th>Tipo</th>
                     <th>Assistidos</th>
                     <th>Política</th>
+                    <th>Ações</th>
                 </tr>
             </thead>
             <tbody>
@@ -142,6 +143,11 @@
                                 <i class="bi bi-check"></i>
                             </button>
                         </div>
+                    </td>
+                    <td>
+                        <button class="btn btn-sm btn-outline-danger btn-desvincular" data-anime-id="{{ s.anime.id }}" title="Remover vínculo">
+                            <i class="bi bi-x-lg"></i> Desvincular
+                        </button>
                     </td>
                 </tr>
                 {% endfor %}
@@ -254,6 +260,33 @@
                 const data = await response.json();
                 if (data.ok) {
                     alert('Política alterada com sucesso!');
+                } else {
+                    alert('Erro: ' + (data.erro || 'Erro desconhecido'));
+                }
+            } catch (error) {
+                alert('Erro na requisição: ' + error.message);
+            }
+        });
+    });
+
+    document.querySelectorAll('.btn-desvincular').forEach(btn => {
+        btn.addEventListener('click', async function() {
+            const animeId = this.dataset.animeId;
+
+            if (!confirm('Tem certeza que deseja remover o vínculo deste anime com o Jellyfin?')) {
+                return;
+            }
+
+            try {
+                const response = await fetch('/mapeamento-jellyfin/desvincular', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({anime_id: animeId})
+                });
+                const data = await response.json();
+                if (data.ok) {
+                    alert('Vínculo removido com sucesso!');
+                    location.reload();
                 } else {
                     alert('Erro: ' + (data.erro || 'Erro desconhecido'));
                 }

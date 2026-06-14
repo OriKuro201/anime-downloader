@@ -729,6 +729,38 @@ def vincular_jellyfin():
     return jsonify(resultado)
 
 
+@app.route('/mapeamento-jellyfin/desvincular', methods=['POST'])
+def desvincular_jellyfin():
+    """Remove o vínculo entre uma série do Jellyfin e um anime local."""
+    data = request.get_json() or request.form
+    anime_id = data.get('anime_id')
+
+    if not anime_id:
+        return jsonify({'ok': False, 'erro': 'anime_id é obrigatório'})
+
+    try:
+        anime_id = int(anime_id)
+    except ValueError:
+        return jsonify({'ok': False, 'erro': 'anime_id inválido'})
+
+    anime = db.get_anime(anime_id)
+    if not anime:
+        return jsonify({'ok': False, 'erro': 'Anime não encontrado'})
+
+    if not anime.jellyfin_id:
+        return jsonify({'ok': False, 'erro': 'Anime não possui vínculo com Jellyfin'})
+
+    jellyfin_id_anterior = anime.jellyfin_id
+    anime.jellyfin_id = ''
+    db.update_anime(anime)
+    db.add_log(
+        f"Vínculo Jellyfin removido de '{anime.nome}' (jellyfin_id: {jellyfin_id_anterior})",
+        'info',
+        anime.id
+    )
+    return jsonify({'ok': True, 'anime': anime.nome})
+
+
 @app.route('/mapeamento-jellyfin/politica', methods=['POST'])
 def alterar_politica_jellyfin():
     """Altera a política de exclusão de um anime local."""
