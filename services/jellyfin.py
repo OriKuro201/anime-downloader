@@ -188,8 +188,8 @@ class JellyfinService:
                 melhor_score = score
                 melhor_item = item
 
-        # Só aceita correspondência com pelo menos 60% de similaridade
-        if melhor_item and melhor_score >= 0.6:
+        # Só aceita correspondência com pelo menos 40% de similaridade
+        if melhor_item and melhor_score >= 0.4:
             self._log(
                 f"Série encontrada por similaridade ({melhor_score:.0%}): '{melhor_item.get('Name')}'",
                 'info'
@@ -198,7 +198,7 @@ class JellyfinService:
             return melhor_item
 
         self._log(
-            f"Nenhuma série do Jellyfin parece ser '{nome}'. Melhor similaridade: {melhor_score:.0%}",
+            f"Nenhuma série do Jellyfin parece ser '{nome}'. Melhor similaridade: {melhor_score:.0%} (limite: 40%)",
             'warning'
         )
         return None
@@ -526,7 +526,7 @@ class JellyfinService:
                 'top_candidatos': candidatos[:10],
                 'todas_series': todas_series_simples,
                 'animes_disponiveis': animes_disponiveis,
-                'erro': 'Não encontrou série com similaridade >= 60%'
+                'erro': 'Não encontrou série com similaridade >= 40%'
             }
 
         # Episódios
@@ -644,7 +644,7 @@ class JellyfinService:
                         melhor_score = score_local
                         melhor_anime = a
 
-                if melhor_anime and melhor_score >= 0.6:
+                if melhor_anime and melhor_score >= 0.4:
                     anime = melhor_anime
                     tipo_mapeamento = 'fuzzy'
                     score = melhor_score

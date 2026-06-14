@@ -69,8 +69,8 @@
                     <td>
                         <select class="form-select form-select-sm anime-select" data-jellyfin-id="{{ s.jellyfin_id }}">
                             <option value="">Selecione um anime...</option>
-                            {% for a in resultado.animes_disponiveis %}
-                            <option value="{{ a.id }}">{{ a.nome }} {% if a.jellyfin_id %}(já vinculado){% endif %}</option>
+                            {% for a in resultado.animes_disponiveis if not a.jellyfin_id %}
+                            <option value="{{ a.id }}">{{ a.nome }}</option>
                             {% endfor %}
                         </select>
                     </td>
@@ -184,8 +184,8 @@
                     <td>
                         <select class="form-select form-select-sm anime-select" data-jellyfin-id="{{ s.jellyfin_id }}">
                             <option value="">Selecione um anime...</option>
-                            {% for a in resultado.animes_disponiveis %}
-                            <option value="{{ a.id }}">{{ a.nome }} {% if a.jellyfin_id %}(já vinculado){% endif %}</option>
+                            {% for a in resultado.animes_disponiveis if not a.jellyfin_id %}
+                            <option value="{{ a.id }}">{{ a.nome }}</option>
                             {% endfor %}
                         </select>
                     </td>
