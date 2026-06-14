@@ -23,6 +23,9 @@
         <button class="btn btn-info" onclick="verificarArquivos({{ anime.id }})" title="Verifica arquivos já baixados no GDrive sem acessar o site">
             <i class="bi bi-folder-check"></i> Verificar arquivos
         </button>
+        <button class="btn btn-secondary" onclick="extrairMetadados({{ anime.id }})" title="Extrair metadados dos vídeos já baixados">
+            <i class="bi bi-file-earmark-play"></i> Metadados
+        </button>
         <button class="btn btn-warning" onclick="baixarPendentes({{ anime.id }})">
             <i class="bi bi-download"></i> Baixar Pendentes
         </button>
@@ -107,12 +110,16 @@
                         <tbody>
                             {% for ep in episodios|sort(attribute='numero', reverse=true) %}
                             {% set ep_arquivo = ep.numero + (anime.episodio_inicial - 1) %}
-                            <tr>
+                            {% set ep_processado = ep.numero in numeros_processados %}
+                            <tr class="{% if ep_processado %}text-decoration-line-through fst-italic opacity-75{% endif %}">
                                 <td>
                                     {% if anime.episodio_inicial > 1 %}
                                         {{ ep.numero }} <span class="text-muted">({{ ep_arquivo }})</span>
                                     {% else %}
                                         {{ ep.numero }}
+                                    {% endif %}
+                                    {% if ep_processado %}
+                                        <span class="badge bg-dark ms-1" title="Episódio já assistido e processado">visto</span>
                                     {% endif %}
                                 </td>
                                 <td>
@@ -146,12 +153,12 @@
                                 <td>{{ ep.data_download[:10] if ep.data_download else '-' }}</td>
                                 <td>
                                     <div class="d-flex gap-1">
-                                        {% if ep.status_download != 'completo' %}
+                                        {% if not ep_processado and ep.status_download != 'completo' %}
                                         <button class="btn btn-sm btn-success" onclick="baixarEpisodio({{ ep.id }})" title="Baixar">
                                             <i class="bi bi-download"></i>
                                         </button>
                                         {% endif %}
-                                        {% if ep.status_download == 'erro' or not ep.m3u8_url %}
+                                        {% if not ep_processado and (ep.status_download == 'erro' or not ep.m3u8_url) %}
                                         <button class="btn btn-sm btn-warning" onclick="reprocessar({{ ep.id }})" title="Reprocessar">
                                             <i class="bi bi-arrow-clockwise"></i>
                                         </button>
@@ -340,6 +347,30 @@ async function reprocessar(id) {
         }
     } catch (error) {
         alert('Erro na requisição: ' + error.message);
+    }
+}
+
+async function extrairMetadados(id) {
+    const btn = event.target.closest('button');
+    const originalText = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<i class="bi bi-hourglass-split"></i> Extraindo...';
+
+    try {
+        const response = await fetch(`/animes/${id}/extrair-metadados`, { method: 'POST' });
+        const data = await response.json();
+
+        if (data.success) {
+            alert(`${data.extraidos} episódio(s) tiveram metadados extraídos.`);
+            location.reload();
+        } else {
+            alert('Erro: ' + (data.error || 'Erro desconhecido'));
+        }
+    } catch (error) {
+        alert('Erro na requisição: ' + error.message);
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = originalText;
     }
 }
 

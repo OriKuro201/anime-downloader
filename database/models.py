@@ -230,6 +230,15 @@ class DatabaseManager:
                 )
             """)
 
+            # Tabela de horários específicos para processamento Jellyfin
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS horarios_jellyfin (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    horario TEXT NOT NULL,
+                    criado_em TEXT DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+
             # Tabela de episódios já processados (excluídos/arquivados após assistir)
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS episodios_processados (
@@ -424,6 +433,32 @@ class DatabaseManager:
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute('DELETE FROM horarios_agendados WHERE id = ?', (horario_id,))
+            conn.commit()
+            return cursor.rowcount > 0
+
+    # ===== Horários Jellyfin =====
+
+    def get_horarios_jellyfin(self) -> List[Dict[str, Any]]:
+        """Retorna horários agendados para processamento Jellyfin."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute('SELECT id, horario FROM horarios_jellyfin ORDER BY horario')
+            return [{'id': row['id'], 'horario': row['horario']} for row in cursor.fetchall()]
+
+    def add_horario_jellyfin(self, horario: str) -> bool:
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('INSERT INTO horarios_jellyfin (horario) VALUES (?)', (horario,))
+                conn.commit()
+                return True
+        except sqlite3.IntegrityError:
+            return False
+
+    def delete_horario_jellyfin(self, horario_id: int) -> bool:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute('DELETE FROM horarios_jellyfin WHERE id = ?', (horario_id,))
             conn.commit()
             return cursor.rowcount > 0
 

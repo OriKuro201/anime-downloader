@@ -10,6 +10,11 @@
     </a>
 </div>
 
+<style>
+    .row-mapeado { background-color: rgba(0, 184, 148, 0.15) !important; }
+    .row-nao-mapeado { background-color: rgba(214, 48, 49, 0.15) !important; }
+</style>
+
 {% if not resultado.ok %}
 <div class="alert alert-danger">
     <h5>Erro</h5>
@@ -30,13 +35,13 @@
 
 <!-- Alertas de séries com assistidos não mapeadas -->
 {% if resultado.com_assistidos_nao_mapeados %}
-<div class="alert alert-warning">
+<div class="alert alert-danger">
     <h5><i class="bi bi-exclamation-triangle"></i> Atenção: séries assistidas não mapeadas</h5>
     <p>Essas séries do Jellyfin têm episódios assistidos, mas não estão vinculadas a nenhum anime no sistema. Vincule manualmente para que o sistema possa mover os arquivos.</p>
 </div>
 
-<div class="card mb-4 border-warning">
-    <div class="card-header bg-warning text-dark">
+<div class="card mb-4 border-danger">
+    <div class="card-header bg-danger">
         <h5 class="mb-0">Séries com assistidos não mapeadas</h5>
     </div>
     <div class="card-body">
@@ -51,11 +56,11 @@
             </thead>
             <tbody>
                 {% for s in resultado.com_assistidos_nao_mapeados %}
-                <tr>
+                <tr class="row-nao-mapeado">
                     <td><strong>{{ s.nome }}</strong><br><code class="small">{{ s.jellyfin_id }}</code></td>
                     <td>
                         {% if s.episodios_assistidos %}
-                            <span class="badge bg-success">{{ s.episodios_assistidos|length }}</span>
+                            <span class="badge bg-danger">{{ s.episodios_assistidos|length }}</span>
                             {{ s.episodios_assistidos|join(', ') }}
                         {% else %}
                             <span class="badge bg-secondary">0</span>
@@ -83,8 +88,8 @@
 {% endif %}
 
 <!-- Mapeados -->
-<div class="card mb-4">
-    <div class="card-header">
+<div class="card mb-4 border-success">
+    <div class="card-header bg-success">
         <h5 class="mb-0"><i class="bi bi-check-circle"></i> Mapeados ({{ resultado.mapeados|length }})</h5>
     </div>
     <div class="card-body">
@@ -101,7 +106,7 @@
             </thead>
             <tbody>
                 {% for s in resultado.mapeados %}
-                <tr>
+                <tr class="row-mapeado">
                     <td>{{ s.nome }}</td>
                     <td>
                         <a href="{{ url_for('detalhes_anime', anime_id=s.anime.id) }}">
@@ -126,7 +131,18 @@
                             <span class="badge bg-secondary">0</span>
                         {% endif %}
                     </td>
-                    <td>{{ s.anime.politica_exclusao }}</td>
+                    <td>
+                        <div class="input-group input-group-sm">
+                            <select class="form-select form-select-sm politica-select" data-anime-id="{{ s.anime.id }}">
+                                <option value="penultimo" {% if s.anime.politica_exclusao == 'penultimo' %}selected{% endif %}>Penúltimo</option>
+                                <option value="ultimo" {% if s.anime.politica_exclusao == 'ultimo' %}selected{% endif %}>Último</option>
+                                <option value="arquivar" {% if s.anime.politica_exclusao == 'arquivar' %}selected{% endif %}>Arquivar</option>
+                            </select>
+                            <button class="btn btn-sm btn-outline-light btn-salvar-politica" data-anime-id="{{ s.anime.id }}">
+                                <i class="bi bi-check"></i>
+                            </button>
+                        </div>
+                    </td>
                 </tr>
                 {% endfor %}
             </tbody>
@@ -138,8 +154,8 @@
 </div>
 
 <!-- Não mapeados -->
-<div class="card mb-4">
-    <div class="card-header">
+<div class="card mb-4 border-danger">
+    <div class="card-header bg-danger">
         <h5 class="mb-0"><i class="bi bi-question-circle"></i> Não mapeados ({{ resultado.nao_mapeados|length }})</h5>
     </div>
     <div class="card-body">
@@ -155,11 +171,11 @@
             </thead>
             <tbody>
                 {% for s in resultado.nao_mapeados %}
-                <tr>
+                <tr class="row-nao-mapeado">
                     <td><strong>{{ s.nome }}</strong><br><code class="small">{{ s.jellyfin_id }}</code></td>
                     <td>
                         {% if s.episodios_assistidos %}
-                            <span class="badge bg-success">{{ s.episodios_assistidos|length }}</span>
+                            <span class="badge bg-danger">{{ s.episodios_assistidos|length }}</span>
                             {{ s.episodios_assistidos|join(', ') }}
                         {% else %}
                             <span class="badge bg-secondary">0</span>
@@ -214,6 +230,30 @@
                 if (data.ok) {
                     alert('Vinculado com sucesso!');
                     location.reload();
+                } else {
+                    alert('Erro: ' + (data.erro || 'Erro desconhecido'));
+                }
+            } catch (error) {
+                alert('Erro na requisição: ' + error.message);
+            }
+        });
+    });
+
+    document.querySelectorAll('.btn-salvar-politica').forEach(btn => {
+        btn.addEventListener('click', async function() {
+            const animeId = this.dataset.animeId;
+            const select = document.querySelector(`.politica-select[data-anime-id="${animeId}"]`);
+            const politica = select.value;
+
+            try {
+                const response = await fetch('/mapeamento-jellyfin/politica', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({anime_id: animeId, politica: politica})
+                });
+                const data = await response.json();
+                if (data.ok) {
+                    alert('Política alterada com sucesso!');
                 } else {
                     alert('Erro: ' + (data.erro || 'Erro desconhecido'));
                 }

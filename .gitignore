@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.so
+*.egg-info/
+
+# Ambiente virtual
+venv/
+env/
+ENV/
+
+# Banco de dados local
+*.db
+*.sqlite
+*.sqlite3
+
+# Uploads de capas
+static/uploads/*
+!static/uploads/.gitkeep
+
+# Arquivos de log
+*.log
+
+# Sistema operacional
+.DS_Store
+Thumbs.db
+
+# IDE/editores
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Arquivos temporários
+*.tmp
+*.bak
+*.part
+*.ytdl

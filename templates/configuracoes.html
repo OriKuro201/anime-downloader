@@ -111,6 +111,33 @@
                                value="{{ jellyfin.biblioteca_id }}" placeholder="ID da biblioteca de animes">
                     </div>
 
+                    <div class="mb-3">
+                        <label class="form-label">Horários para processar Jellyfin</label>
+                        <ul class="list-group mb-2" id="listaHorariosJellyfin">
+                            {% if horarios_jellyfin %}
+                                {% for h in horarios_jellyfin %}
+                                <li class="list-group-item d-flex justify-content-between align-items-center">
+                                    {{ h.horario }}
+                                    <button type="button" class="btn btn-sm btn-danger" onclick="excluirHorarioJellyfin({{ h.id }}, '{{ h.horario }}')">
+                                        <i class="bi bi-trash"></i>
+                                    </button>
+                                </li>
+                                {% endfor %}
+                            {% else %}
+                                <li class="list-group-item text-muted">Nenhum horário configurado</li>
+                            {% endif %}
+                        </ul>
+                        <div class="form-text text-muted mb-2">
+                            Se não houver horários, o Jellyfin será processado em todo ciclo. Se houver, só processa nos horários marcados.
+                        </div>
+                        <div class="input-group">
+                            <input type="time" class="form-control" id="novo_horario_jellyfin">
+                            <button type="button" class="btn btn-outline-primary" onclick="adicionarHorarioJellyfin()">
+                                <i class="bi bi-plus-lg"></i> Adicionar
+                            </button>
+                        </div>
+                    </div>
+
                     <div class="d-flex gap-2">
                         <button type="button" class="btn btn-outline-info" onclick="testarJellyfin()">
                             <i class="bi bi-wifi"></i> Testar conexão
@@ -228,6 +255,45 @@ async function processarJellyfin() {
         }
     } catch (error) {
         resultDiv.innerHTML = `<span class="text-danger">Erro: ${error.message}</span>`;
+    }
+}
+
+async function adicionarHorarioJellyfin() {
+    const input = document.getElementById('novo_horario_jellyfin');
+    const horario = input.value;
+    if (!horario) {
+        alert('Selecione um horário.');
+        return;
+    }
+
+    const formData = new FormData();
+    formData.append('horario', horario);
+
+    try {
+        const response = await fetch('/configuracoes/horarios-jellyfin', { method: 'POST', body: formData });
+        const data = await response.json();
+        if (data.success) {
+            location.reload();
+        } else {
+            alert('Erro: ' + (data.error || 'Erro desconhecido'));
+        }
+    } catch (error) {
+        alert('Erro na requisição: ' + error.message);
+    }
+}
+
+async function excluirHorarioJellyfin(id, horario) {
+    if (!confirm(`Remover horário Jellyfin ${horario}?`)) return;
+    try {
+        const response = await fetch(`/configuracoes/horarios-jellyfin/${id}/excluir`, { method: 'POST' });
+        const data = await response.json();
+        if (data.success) {
+            location.reload();
+        } else {
+            alert('Erro: ' + (data.error || 'Erro desconhecido'));
+        }
+    } catch (error) {
+        alert('Erro na requisição: ' + error.message);
     }
 }
 

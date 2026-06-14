@@ -39,6 +39,7 @@ class MonitorService:
         self._thread: Optional[threading.Thread] = None
         self._status_callback: Optional[Callable] = None
         self._running = False
+        self._ultimo_processamento_jellyfin = None
         self._recarregar_config()
 
     def _recarregar_config(self):
@@ -212,23 +213,27 @@ class MonitorService:
                 elif needs_update:
                     # Episódio existe mas queremos atualizar a URL
                     ep_existente = ep_dict[num_ep]
-                    
+
+                    # Não atualiza se já foi processado pelo Jellyfin
+                    if self.db.is_episodio_processado(anime.id, num_ep):
+                        continue
+
                     # Verifica se a URL mudou ou se estava com erro
                     url_mudou = ep_existente.m3u8_url != ep_completo['m3u8']
                     tinha_erro = ep_existente.status_download in ['erro', 'pendente']
-                    
+
                     if url_mudou or tinha_erro:
                         ep_existente.url = ep_completo['url']
                         ep_existente.m3u8_url = ep_completo['m3u8']
-                        
-                        # Se tinha erro, reseta para pendente
+
+                        # Se tinha erro, reseta para pendente (mas não se já processado)
                         if tinha_erro:
                             ep_existente.status_download = 'pendente'
-                            self._log(f"Ep {num_ep}: URL atualizada e status resetado para pendente", 
+                            self._log(f"Ep {num_ep}: URL atualizada e status resetado para pendente",
                                      'info', anime.id)
                         else:
                             self._log(f"Ep {num_ep}: URL atualizada", 'info', anime.id)
-                        
+
                         self.db.create_or_update_episodio(ep_existente)
                         atualizados_count += 1
 
@@ -564,6 +569,9 @@ class MonitorService:
         """Baixa todos os episódios pendentes de um anime."""
         pendentes = self.db.get_episodios_by_anime(anime.id, status='pendente')
 
+        # Ignora episódios já processados pelo Jellyfin (assistidos/excluídos/arquivados)
+        pendentes = [ep for ep in pendentes if not self.db.is_episodio_processado(anime.id, ep.numero)]
+
         if not pendentes:
             print(f"   [OK] Nenhum episodio pendente para baixar\n")
             return 0
@@ -596,6 +604,18 @@ class MonitorService:
 
         if maior_baixado > anime.ultimo_episodio_baixado:
             self.db.update_anime_stats(anime.id, ultimo_baixado=maior_baixado)
+
+        # Extrai metadados dos episódios baixados com sucesso
+        temporada_fmt = anime.temporada.zfill(2) if anime.temporada.isdigit() else anime.temporada
+        for ep in pendentes:
+            if resultados.get(ep.id):
+                ep_num_arquivo = ep.numero + (anime.episodio_inicial - 1)
+                caminho_arquivo = os.path.join(
+                    anime.pasta_destino or DOWNLOADS_DIR,
+                    f"{anime.nome} - S{temporada_fmt}E{ep_num_arquivo:02d}.mp4"
+                )
+                if os.path.exists(caminho_arquivo):
+                    self._extrair_e_salvar_metadados(anime, ep, caminho_arquivo)
 
         # Mostra resumo do download
         print(f"\n   [RESUMO DO DOWNLOAD]")
@@ -654,6 +674,53 @@ class MonitorService:
                   f"Completos: {len(eps_completos)}, Pendentes: {len(eps_pendentes)}", 
                   'info', anime.id)
 
+    def _processar_jellyfin(self):
+        """Processa a integração com Jellyfin (mover/excluir assistidos)."""
+        if not self.jellyfin or not self.jellyfin.ativo:
+            return
+        try:
+            self._log("Verificando episódios assistidos no Jellyfin", prefixo='JELLYFIN')
+            res = self.jellyfin.processar_todos()
+            if res.get('ok'):
+                total_processados = sum(
+                    r.get('processados', 0) for r in res.get('resultados', [])
+                )
+                if total_processados > 0:
+                    self._log(
+                        f"Jellyfin: {total_processados} episódio(s) processado(s)",
+                        'success',
+                        prefixo='JELLYFIN'
+                    )
+                else:
+                    self._log("Jellyfin: nenhum episódio para processar", 'info', prefixo='JELLYFIN')
+        except Exception as e:
+            self._log(f"Erro na integração Jellyfin: {e}", 'error', prefixo='JELLYFIN')
+
+    def _deve_processar_jellyfin(self) -> bool:
+        """Verifica se é hora de processar Jellyfin baseado nos horários agendados."""
+        if not self.jellyfin or not self.jellyfin.ativo:
+            return False
+
+        horarios = self.db.get_horarios_jellyfin()
+
+        # Se não tem horários agendados, processa em todo ciclo (comportamento padrão)
+        if not horarios:
+            return True
+
+        agora = datetime.now()
+        hora_atual = agora.strftime('%H:%M')
+
+        # Evita processar duas vezes no mesmo minuto
+        if self._ultimo_processamento_jellyfin == hora_atual:
+            return False
+
+        for h in horarios:
+            horario = h.get('horario', '') if isinstance(h, dict) else h
+            if str(horario) == hora_atual:
+                return True
+
+        return False
+
     def executar_ciclo(self):
         """Executa um ciclo completo de verificação e download."""
         import time
@@ -661,23 +728,10 @@ class MonitorService:
         
         self._log("Iniciando ciclo de monitoramento")
 
-        # Processa integração Jellyfin antes de verificar downloads
-        if self.jellyfin and self.jellyfin.ativo:
-            try:
-                self._log("Verificando episódios assistidos no Jellyfin", prefixo='JELLYFIN')
-                res = self.jellyfin.processar_todos()
-                if res.get('ok'):
-                    total_processados = sum(
-                        r.get('processados', 0) for r in res.get('resultados', [])
-                    )
-                    if total_processados > 0:
-                        self._log(
-                            f"Jellyfin: {total_processados} episódio(s) processado(s)",
-                            'success',
-                            prefixo='JELLYFIN'
-                        )
-            except Exception as e:
-                self._log(f"Erro na integração Jellyfin: {e}", 'error', prefixo='JELLYFIN')
+        # Processa integração Jellyfin se estiver na hora
+        if self._deve_processar_jellyfin():
+            self._processar_jellyfin()
+            self._ultimo_processamento_jellyfin = datetime.now().strftime('%H:%M')
 
         # Obtém todos os animes ativos
         animes = self.db.get_all_animes(ativos_only=True)

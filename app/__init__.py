@@ -351,8 +351,10 @@ def detalhes_anime(anime_id):
 
     episodios = db.get_episodios_by_anime(anime_id)
     logs = db.get_logs(anime_id, limit=20)
+    eps_processados = db.get_episodios_processados(anime_id)
+    numeros_processados = {ep['numero'] for ep in eps_processados}
 
-    return render_template('anime_detalhes.html', anime=anime, episodios=episodios, logs=logs)
+    return render_template('anime_detalhes.html', anime=anime, episodios=episodios, logs=logs, numeros_processados=numeros_processados)
 
 
 @app.route('/animes/<int:anime_id>/diagnostico-jellyfin')
@@ -401,6 +403,48 @@ def verificar_arquivos_locais_route(anime_id):
         import traceback
         error_msg = f"{str(e)}\n{traceback.format_exc()}"
         print(f"[ERRO] Verificação arquivos locais anime {anime_id}:\n{error_msg}")
+        return jsonify({'success': False, 'error': str(e)})
+
+
+@app.route('/animes/<int:anime_id>/extrair-metadados', methods=['POST'])
+def extrair_metadados_anime(anime_id):
+    """Extrai metadados dos vídeos já baixados do anime."""
+    anime = db.get_anime(anime_id)
+    if not anime:
+        return jsonify({'success': False, 'error': 'Anime não encontrado'})
+
+    try:
+        from services.downloader import DownloadService
+        downloader = DownloadService(db)
+        ep_completos = db.get_episodios_by_anime(anime_id, status='completo')
+        extraidos = 0
+        temporada_fmt = anime.temporada.zfill(2) if anime.temporada.isdigit() else anime.temporada
+        for ep in ep_completos:
+            ep_num_arquivo = ep.numero + (anime.episodio_inicial - 1)
+            caminho = os.path.join(
+                anime.pasta_destino or DOWNLOADS_DIR,
+                f"{anime.nome} - S{temporada_fmt}E{ep_num_arquivo:02d}.mp4"
+            )
+            if os.path.exists(caminho):
+                meta = downloader.extrair_metadados_video(caminho)
+                if meta['valido']:
+                    db.update_episodio_status(
+                        ep.id, 'completo',
+                        resolucao=meta['resolucao'],
+                        tamanho_mb=meta['tamanho_mb'],
+                        duracao=meta['duracao'],
+                        proporcao=meta['proporcao'],
+                        codec_video=meta['codec_video'],
+                        codec_audio=meta['codec_audio'],
+                        fps=meta['fps'],
+                        bitrate=meta['bitrate']
+                    )
+                    extraidos += 1
+        return jsonify({'success': True, 'extraidos': extraidos})
+    except Exception as e:
+        import traceback
+        error_msg = f"{str(e)}\n{traceback.format_exc()}"
+        print(f"[ERRO] Extrair metadados anime {anime_id}:\n{error_msg}")
         return jsonify({'success': False, 'error': str(e)})
 
 
@@ -505,6 +549,7 @@ def configuracoes():
     configs = db.get_all_configs()
     jellyfin = db.get_jellyfin_config()
     horarios = db.get_horarios_agendados()
+    horarios_jellyfin = db.get_horarios_jellyfin()
     politicas = {
         'penultimo': 'Excluir desde o penúltimo episódio',
         'ultimo': 'Excluir desde o último episódio',
@@ -515,6 +560,7 @@ def configuracoes():
         configs=configs,
         jellyfin=jellyfin,
         horarios=horarios,
+        horarios_jellyfin=horarios_jellyfin,
         politicas=politicas,
         politica_padrao=POLITICA_PADRAO,
         arquivo_padrao=ARQUIVO_PADRAO_DIR
@@ -545,6 +591,33 @@ def excluir_horario(horario_id):
     sucesso = db.delete_horario_agendado(horario_id)
     if sucesso:
         db.add_log(f"Horário agendado removido (id {horario_id})", 'info')
+    return jsonify({'success': sucesso})
+
+
+@app.route('/configuracoes/horarios-jellyfin', methods=['POST'])
+def adicionar_horario_jellyfin():
+    """Adiciona um horário agendado para processamento Jellyfin."""
+    horario = request.form.get('horario', '').strip()
+    if not horario or not re.match(r'^\d{2}:\d{2}$', horario):
+        return jsonify({'success': False, 'error': 'Horário inválido. Use HH:MM'})
+    try:
+        h, m = map(int, horario.split(':'))
+        if not (0 <= h <= 23 and 0 <= m <= 59):
+            raise ValueError
+    except ValueError:
+        return jsonify({'success': False, 'error': 'Horário fora do intervalo válido'})
+
+    db.add_horario_jellyfin(f"{h:02d}:{m:02d}")
+    db.add_log(f"Horário Jellyfin agendado: {horario}", 'info')
+    return jsonify({'success': True})
+
+
+@app.route('/configuracoes/horarios-jellyfin/<int:horario_id>/excluir', methods=['POST'])
+def excluir_horario_jellyfin(horario_id):
+    """Remove um horário agendado do Jellyfin."""
+    sucesso = db.delete_horario_jellyfin(horario_id)
+    if sucesso:
+        db.add_log(f"Horário Jellyfin removido (id {horario_id})", 'info')
     return jsonify({'success': sucesso})
 
 
@@ -603,6 +676,37 @@ def vincular_jellyfin():
     service = JellyfinService(db)
     resultado = service.vincular_serie(jellyfin_id, anime_id)
     return jsonify(resultado)
+
+
+@app.route('/mapeamento-jellyfin/politica', methods=['POST'])
+def alterar_politica_jellyfin():
+    """Altera a política de exclusão de um anime local."""
+    data = request.get_json() or request.form
+    anime_id = data.get('anime_id')
+    politica = data.get('politica')
+
+    if not anime_id or not politica:
+        return jsonify({'ok': False, 'erro': 'anime_id e politica são obrigatórios'})
+
+    if politica not in (POLITICA_PENULTIMO, POLITICA_ULTIMO, POLITICA_ARQUIVAR):
+        return jsonify({'ok': False, 'erro': 'politica inválida'})
+
+    try:
+        anime_id = int(anime_id)
+    except ValueError:
+        return jsonify({'ok': False, 'erro': 'anime_id inválido'})
+
+    anime = db.get_anime(anime_id)
+    if not anime:
+        return jsonify({'ok': False, 'erro': 'Anime não encontrado'})
+
+    try:
+        anime.politica_exclusao = politica
+        db.update_anime(anime)
+        db.add_log(f"Política de exclusão alterada para '{politica}' em '{anime.nome}'", 'info', anime.id)
+        return jsonify({'ok': True, 'anime': anime.nome, 'politica': politica})
+    except Exception as e:
+        return jsonify({'ok': False, 'erro': str(e)})
 
 
 # ===== Rotas de Monitoramento =====
