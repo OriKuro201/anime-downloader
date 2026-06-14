@@ -111,15 +111,18 @@
                             {% for ep in episodios|sort(attribute='numero', reverse=true) %}
                             {% set ep_arquivo = ep.numero + (anime.episodio_inicial - 1) %}
                             {% set ep_processado = ep.numero in numeros_processados %}
-                            <tr class="{% if ep_processado %}text-decoration-line-through fst-italic opacity-75{% endif %}">
+                            <tr class="{% if ep_processado or ep.assistido %}text-decoration-line-through fst-italic opacity-75{% endif %}">
                                 <td>
                                     {% if anime.episodio_inicial > 1 %}
                                         {{ ep.numero }} <span class="text-muted">({{ ep_arquivo }})</span>
                                     {% else %}
                                         {{ ep.numero }}
                                     {% endif %}
+                                    {% if ep.assistido %}
+                                        <span class="badge bg-success ms-1" title="Episódio assistido">assistido</span>
+                                    {% endif %}
                                     {% if ep_processado %}
-                                        <span class="badge bg-dark ms-1" title="Episódio já assistido e processado">visto</span>
+                                        <span class="badge bg-dark ms-1" title="Episódio já assistido e processado">processado</span>
                                     {% endif %}
                                 </td>
                                 <td>
@@ -153,6 +156,9 @@
                                 <td>{{ ep.data_download[:10] if ep.data_download else '-' }}</td>
                                 <td>
                                     <div class="d-flex gap-1">
+                                        <button class="btn btn-sm btn-{{ 'success' if ep.assistido else 'outline-secondary' }}" onclick="toggleAssistido({{ ep.id }})" title="{{ 'Desmarcar assistido' if ep.assistido else 'Marcar como assistido' }}">
+                                            <i class="bi bi-eye{{ '-fill' if ep.assistido else '' }}"></i>
+                                        </button>
                                         {% if not ep_processado and ep.status_download != 'completo' %}
                                         <button class="btn btn-sm btn-success" onclick="baixarEpisodio({{ ep.id }})" title="Baixar">
                                             <i class="bi bi-download"></i>
@@ -396,6 +402,27 @@ async function resetarAnime(id) {
         alert('Erro na requisição: ' + error.message);
         btn.disabled = false;
         btn.innerHTML = originalText;
+    }
+}
+
+async function toggleAssistido(id) {
+    try {
+        const response = await fetch(`/episodios/${id}/toggle-assistido`, { method: 'POST' });
+        const data = await response.json();
+
+        if (data.success) {
+            const msg = data.assistido ? 'Episódio marcado como assistido!' : 'Episódio desmarcado.';
+            let alertMsg = msg;
+            if (data.jellyfin && !data.jellyfin.ok) {
+                alertMsg += '\n\nAviso: não foi possível sincronizar com o Jellyfin: ' + (data.jellyfin.error || 'erro desconhecido');
+            }
+            alert(alertMsg);
+            location.reload();
+        } else {
+            alert('Erro: ' + (data.error || 'Erro desconhecido'));
+        }
+    } catch (error) {
+        alert('Erro na requisição: ' + error.message);
     }
 }
 </script>

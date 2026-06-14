@@ -222,6 +222,60 @@ class JellyfinService:
             self._log(f"Erro ao buscar episódios da série {series_id}: {e}", 'error')
             return []
 
+    def get_jellyfin_episode_id(self, anime: Anime, ep_numero: int) -> Optional[str]:
+        """Busca o ID do episódio no Jellyfin pelo número do arquivo (IndexNumber)."""
+        if not self.ativo:
+            return None
+        user_id = self.get_user_id()
+        if not user_id:
+            return None
+        serie = self.buscar_serie(anime.nome, user_id, anime)
+        if not serie:
+            return None
+        episodios = self.get_episodios_serie(serie['Id'], user_id)
+        for ep in episodios:
+            index = ep.get('IndexNumber')
+            if index is not None and int(index) == ep_numero:
+                return ep.get('Id')
+        return None
+
+    def marcar_assistido_jellyfin(self, anime: Anime, ep_numero: int, assistido: bool = True) -> Dict[str, Any]:
+        """Marca ou desmarca um episódio como assistido no Jellyfin.
+
+        Args:
+            anime: Anime local.
+            ep_numero: Número do episódio no arquivo (IndexNumber no Jellyfin).
+            assistido: True para marcar como assistido, False para desmarcar.
+        """
+        if not self.ativo:
+            return {'ok': False, 'error': 'Integração Jellyfin não está ativa ou configurada'}
+        user_id = self.get_user_id()
+        if not user_id:
+            return {'ok': False, 'error': 'Não foi possível obter o UserId do Jellyfin'}
+        ep_id = self.get_jellyfin_episode_id(anime, ep_numero)
+        if not ep_id:
+            return {'ok': False, 'error': 'Episódio não encontrado no Jellyfin'}
+        try:
+            if assistido:
+                r = self._session.post(
+                    self._url(f'/Users/{user_id}/PlayedItems/{ep_id}'),
+                    params=self._auth_params(),
+                    timeout=10
+                )
+            else:
+                r = self._session.delete(
+                    self._url(f'/Users/{user_id}/PlayedItems/{ep_id}'),
+                    params=self._auth_params(),
+                    timeout=10
+                )
+            r.raise_for_status()
+            status = 'assistido' if assistido else 'não assistido'
+            self._log(f"Episódio {ep_numero} de '{anime.nome}' sincronizado como {status} no Jellyfin", 'info', anime.id)
+            return {'ok': True}
+        except Exception as e:
+            self._log(f"Erro ao sincronizar episódio {ep_numero} no Jellyfin: {e}", 'error', anime.id)
+            return {'ok': False, 'error': str(e)}
+
     def _caminho_arquivo_episodio(self, anime: Anime, ep_numero: int) -> Optional[str]:
         """Retorna o caminho esperado do arquivo de vídeo do episódio."""
         pasta = anime.pasta_destino or DOWNLOADS_DIR
@@ -397,7 +451,15 @@ class JellyfinService:
                 index = ep.get('IndexNumber')
                 if index is not None:
                     try:
-                        assistidos.append(int(index))
+                        idx = int(index)
+                        assistidos.append(idx)
+                        # Marca como assistido localmente (converte para número do site)
+                        local_num = idx
+                        if anime.episodio_inicial > 1:
+                            local_num = idx - (anime.episodio_inicial - 1)
+                        ep_local = self.db.get_episodio_by_numero(anime.id, local_num)
+                        if ep_local:
+                            self.db.set_episodio_assistido(ep_local.id, True)
                     except (ValueError, TypeError):
                         continue
 

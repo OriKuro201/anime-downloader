@@ -53,6 +53,10 @@ class Episodio:
     codec_audio: str = ""      # Ex: "aac"
     fps: str = ""              # Ex: "23.976"
     bitrate: str = ""          # Ex: "2500 kbps"
+    # Status de assistido (protegido contra reset/exclusão)
+    assistido: int = 0         # 0 = não assistido, 1 = assistido
+    data_assistido: str = ""   # ISO timestamp
+    jellyfin_item_id: str = "" # ID do episódio no Jellyfin (para sincronização)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -175,6 +179,17 @@ class DatabaseManager:
                 ('codec_audio', 'TEXT DEFAULT ""'),
                 ('fps', 'TEXT DEFAULT ""'),
                 ('bitrate', 'TEXT DEFAULT ""'),
+            ]:
+                try:
+                    cursor.execute(f"SELECT {coluna} FROM episodios LIMIT 1")
+                except sqlite3.OperationalError:
+                    cursor.execute(f"ALTER TABLE episodios ADD COLUMN {coluna} {tipo}")
+
+            # Adicionar colunas de status assistido (migração)
+            for coluna, tipo in [
+                ('assistido', 'INTEGER DEFAULT 0'),
+                ('data_assistido', 'TEXT DEFAULT ""'),
+                ('jellyfin_item_id', 'TEXT DEFAULT ""'),
             ]:
                 try:
                     cursor.execute(f"SELECT {coluna} FROM episodios LIMIT 1")
@@ -305,30 +320,45 @@ class DatabaseManager:
             return cursor.rowcount > 0
 
     def delete_anime(self, anime_id: int) -> bool:
+        """Remove um anime. Retorna False se houver episódios assistidos (protegidos)."""
         with self._get_connection() as conn:
             cursor = conn.cursor()
+            # Impede exclusão se houver episódios assistidos
+            cursor.execute('SELECT COUNT(*) FROM episodios WHERE anime_id = ? AND assistido = 1', (anime_id,))
+            if cursor.fetchone()[0] > 0:
+                return False
             cursor.execute('DELETE FROM animes WHERE id = ?', (anime_id,))
             conn.commit()
             return cursor.rowcount > 0
 
     def reset_anime_data(self, anime_id: int) -> bool:
-        """Reseta todos os dados de um anime (episódios e logs) mas mantém o cadastro."""
+        """Reseta todos os dados de um anime (episódios e logs) mas mantém o cadastro.
+
+        Episódios marcados como assistido são preservados no banco.
+        """
         with self._get_connection() as conn:
             cursor = conn.cursor()
-            # Deleta todos os episódios
-            cursor.execute('DELETE FROM episodios WHERE anime_id = ?', (anime_id,))
+            # Deleta todos os episódios EXCETO os assistidos
+            cursor.execute('DELETE FROM episodios WHERE anime_id = ? AND assistido = 0', (anime_id,))
             episodios_deletados = cursor.rowcount
             # Deleta todos os logs
             cursor.execute('DELETE FROM logs WHERE anime_id = ?', (anime_id,))
             logs_deletados = cursor.rowcount
-            # Reseta estatísticas do anime
+            # Recalcula estatísticas com base nos episódios restantes (assistidos)
+            cursor.execute('SELECT COALESCE(MAX(numero), 0) FROM episodios WHERE anime_id = ?', (anime_id,))
+            ultimo_encontrado = cursor.fetchone()[0]
+            cursor.execute(
+                'SELECT COALESCE(MAX(numero), 0) FROM episodios WHERE anime_id = ? AND status_download = "completo"',
+                (anime_id,)
+            )
+            ultimo_baixado = cursor.fetchone()[0]
             cursor.execute("""
                 UPDATE animes SET
-                    ultimo_episodio_encontrado = 0,
-                    ultimo_episodio_baixado = 0,
+                    ultimo_episodio_encontrado = ?,
+                    ultimo_episodio_baixado = ?,
                     atualizado_em = CURRENT_TIMESTAMP
                 WHERE id = ?
-            """, (anime_id,))
+            """, (ultimo_encontrado, ultimo_baixado, anime_id))
             conn.commit()
             return True
 
@@ -491,6 +521,43 @@ class DatabaseManager:
                 cursor.execute('SELECT * FROM episodios_processados ORDER BY data DESC')
             return [dict(row) for row in cursor.fetchall()]
 
+    # ===== Episódios Assistidos (protegidos) =====
+
+    def set_episodio_assistido(self, episodio_id: int, assistido: bool, data_assistido: str = None):
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            if assistido:
+                if data_assistido is None:
+                    data_assistido = datetime.now().isoformat()
+                cursor.execute(
+                    'UPDATE episodios SET assistido = 1, data_assistido = ? WHERE id = ?',
+                    (data_assistido, episodio_id)
+                )
+            else:
+                cursor.execute(
+                    'UPDATE episodios SET assistido = 0, data_assistido = "" WHERE id = ?',
+                    (episodio_id,)
+                )
+            conn.commit()
+
+    def is_episodio_assistido(self, anime_id: int, numero: int) -> bool:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                'SELECT 1 FROM episodios WHERE anime_id = ? AND numero = ? AND assistido = 1',
+                (anime_id, numero)
+            )
+            return cursor.fetchone() is not None
+
+    def get_episodios_assistidos(self, anime_id: int) -> List[int]:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                'SELECT numero FROM episodios WHERE anime_id = ? AND assistido = 1 ORDER BY numero',
+                (anime_id,)
+            )
+            return [row[0] for row in cursor.fetchall()]
+
     def _row_to_anime(self, row: sqlite3.Row) -> Anime:
         # sqlite3.Row não tem .get(), então usamos try/except ou verificamos keys
         keys = row.keys()
@@ -633,7 +700,10 @@ class DatabaseManager:
             codec_video=row['codec_video'] if 'codec_video' in keys else '',
             codec_audio=row['codec_audio'] if 'codec_audio' in keys else '',
             fps=row['fps'] if 'fps' in keys else '',
-            bitrate=row['bitrate'] if 'bitrate' in keys else ''
+            bitrate=row['bitrate'] if 'bitrate' in keys else '',
+            assistido=row['assistido'] if 'assistido' in keys else 0,
+            data_assistido=row['data_assistido'] if 'data_assistido' in keys else '',
+            jellyfin_item_id=row['jellyfin_item_id'] if 'jellyfin_item_id' in keys else ''
         )
 
     # ===== Operações com Logs =====

@@ -167,10 +167,10 @@ class MonitorService:
                     continue
 
                 if is_novo:
-                    # Ignora episódios já assistidos/processados pelo Jellyfin
-                    if self.db.is_episodio_processado(anime.id, num_ep):
+                    # Ignora episódios já assistidos ou processados
+                    if self.db.is_episodio_assistido(anime.id, num_ep) or self.db.is_episodio_processado(anime.id, num_ep):
                         self._log(
-                            f"Episódio {num_ep} já foi assistido/processado no Jellyfin, ignorando download",
+                            f"Episódio {num_ep} já foi assistido/processado, ignorando download",
                             'info',
                             anime.id
                         )
@@ -214,8 +214,8 @@ class MonitorService:
                     # Episódio existe mas queremos atualizar a URL
                     ep_existente = ep_dict[num_ep]
 
-                    # Não atualiza se já foi processado pelo Jellyfin
-                    if self.db.is_episodio_processado(anime.id, num_ep):
+                    # Não atualiza se já foi assistido ou processado
+                    if self.db.is_episodio_assistido(anime.id, num_ep) or self.db.is_episodio_processado(anime.id, num_ep):
                         continue
 
                     # Verifica se a URL mudou ou se estava com erro
@@ -355,8 +355,8 @@ class MonitorService:
 
         resetados = 0
         for ep in ep_completos:
-            # Não reseta episódios que já foram processados pelo Jellyfin
-            if self.db.is_episodio_processado(anime.id, ep.numero):
+            # Não reseta episódios que já foram assistidos ou processados pelo Jellyfin
+            if self.db.is_episodio_assistido(anime.id, ep.numero) or self.db.is_episodio_processado(anime.id, ep.numero):
                 continue
 
             # Calcula o número do arquivo baseado no episodio_inicial
@@ -569,8 +569,12 @@ class MonitorService:
         """Baixa todos os episódios pendentes de um anime."""
         pendentes = self.db.get_episodios_by_anime(anime.id, status='pendente')
 
-        # Ignora episódios já processados pelo Jellyfin (assistidos/excluídos/arquivados)
-        pendentes = [ep for ep in pendentes if not self.db.is_episodio_processado(anime.id, ep.numero)]
+        # Ignora episódios já assistidos ou processados pelo Jellyfin
+        pendentes = [
+            ep for ep in pendentes
+            if not self.db.is_episodio_assistido(anime.id, ep.numero)
+            and not self.db.is_episodio_processado(anime.id, ep.numero)
+        ]
 
         if not pendentes:
             print(f"   [OK] Nenhum episodio pendente para baixar\n")

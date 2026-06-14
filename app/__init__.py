@@ -280,7 +280,7 @@ def editar_anime(anime_id):
 
 @app.route('/animes/<int:anime_id>/excluir', methods=['POST'])
 def excluir_anime(anime_id):
-    """Remove um anime."""
+    """Remove um anime. Não remove se houver episódios assistidos."""
     anime = db.get_anime(anime_id)
     if not anime:
         flash('Anime não encontrado!', 'error')
@@ -292,8 +292,15 @@ def excluir_anime(anime_id):
         if os.path.exists(capa_path):
             os.remove(capa_path)
 
-    db.delete_anime(anime_id)
-    flash(f'Anime "{anime.nome}" removido com sucesso!', 'success')
+    sucesso = db.delete_anime(anime_id)
+    if sucesso:
+        flash(f'Anime "{anime.nome}" removido com sucesso!', 'success')
+    else:
+        flash(
+            f'Não foi possível remover "{anime.nome}" porque possui episódios assistidos. '
+            'Desmarque os episódios como assistidos primeiro se desejar excluir.',
+            'error'
+        )
     return redirect(url_for('listar_animes'))
 
 
@@ -306,33 +313,47 @@ def reset_anime(anime_id):
         return redirect(url_for('listar_animes'))
 
     db.reset_anime_data(anime_id)
-    db.add_log(f"Anime resetado: todos os episódios e logs foram limpos", 'info', anime_id)
-    flash(f'Dados do anime "{anime.nome}" foram resetados. Todos os episódios e logs foram limpos.', 'success')
+    db.add_log(f"Anime resetado: episódios não assistidos e logs foram limpos", 'info', anime_id)
+    flash(f'Dados do anime "{anime.nome}" foram resetados. Episódios assistidos foram preservados.', 'success')
     return redirect(url_for('detalhes_anime', anime_id=anime_id))
 
 
 @app.route('/reset-completo', methods=['POST'])
 def reset_completo():
-    """Reseta todos os dados de todos os animes (episódios e logs) mantendo os cadastros."""
+    """Reseta todos os dados de todos os animes (episódios e logs) mantendo os cadastros.
+
+    Episódios marcados como assistido são preservados no banco.
+    """
     try:
         with db._get_connection() as conn:
             cursor = conn.cursor()
-            # Deleta todos os episódios
-            cursor.execute('DELETE FROM episodios')
+            # Deleta todos os episódios EXCETO os assistidos
+            cursor.execute('DELETE FROM episodios WHERE assistido = 0')
             episodios_deletados = cursor.rowcount
             # Deleta todos os logs
             cursor.execute('DELETE FROM logs')
             logs_deletados = cursor.rowcount
-            # Reseta estatísticas de todos os animes
-            cursor.execute("""
-                UPDATE animes SET
-                    ultimo_episodio_encontrado = 0,
-                    ultimo_episodio_baixado = 0,
-                    atualizado_em = CURRENT_TIMESTAMP
-            """)
+            # Recalcula estatísticas de todos os animes com base nos episódios restantes
+            cursor.execute('SELECT id FROM animes')
+            anime_ids = [row[0] for row in cursor.fetchall()]
+            for anime_id in anime_ids:
+                cursor.execute('SELECT COALESCE(MAX(numero), 0) FROM episodios WHERE anime_id = ?', (anime_id,))
+                ultimo_encontrado = cursor.fetchone()[0]
+                cursor.execute(
+                    'SELECT COALESCE(MAX(numero), 0) FROM episodios WHERE anime_id = ? AND status_download = "completo"',
+                    (anime_id,)
+                )
+                ultimo_baixado = cursor.fetchone()[0]
+                cursor.execute("""
+                    UPDATE animes SET
+                        ultimo_episodio_encontrado = ?,
+                        ultimo_episodio_baixado = ?,
+                        atualizado_em = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                """, (ultimo_encontrado, ultimo_baixado, anime_id))
             conn.commit()
 
-        db.add_log("Reset completo executado: todos os episódios e logs foram limpos", 'warning')
+        db.add_log("Reset completo executado: episódios assistidos preservados", 'warning')
         return jsonify({'success': True, 'episodios_deletados': episodios_deletados, 'logs_deletados': logs_deletados})
     except Exception as e:
         import traceback
@@ -518,6 +539,36 @@ def reprocessar_episodio(episodio_id):
             return jsonify({'success': False, 'error': 'Não foi possível extrair m3u8'})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)})
+
+
+@app.route('/episodios/<int:episodio_id>/toggle-assistido', methods=['POST'])
+def toggle_assistido_episodio(episodio_id):
+    """Marca/desmarca um episódio como assistido manualmente e sincroniza com Jellyfin."""
+    ep = db.get_episodio(episodio_id)
+    if not ep:
+        return jsonify({'success': False, 'error': 'Episódio não encontrado'})
+
+    anime = db.get_anime(ep.anime_id)
+    if not anime:
+        return jsonify({'success': False, 'error': 'Anime não encontrado'})
+
+    novo_status = not bool(ep.assistido)
+    db.set_episodio_assistido(ep.id, novo_status)
+
+    # Sincroniza com Jellyfin (ambas as direções)
+    jellyfin_result = None
+    if JellyfinService:
+        try:
+            service = JellyfinService(db)
+            # Número do arquivo no Jellyfin (considerando episodio_inicial)
+            ep_numero_jellyfin = ep.numero + (anime.episodio_inicial - 1)
+            jellyfin_result = service.marcar_assistido_jellyfin(anime, ep_numero_jellyfin, novo_status)
+        except Exception as e:
+            jellyfin_result = {'ok': False, 'error': str(e)}
+
+    status_str = 'assistido' if novo_status else 'não assistido'
+    db.add_log(f"Episódio {ep.numero} marcado como {status_str} manualmente", 'info', anime.id)
+    return jsonify({'success': True, 'assistido': novo_status, 'jellyfin': jellyfin_result})
 
 
 # ===== Rotas de Configurações =====
