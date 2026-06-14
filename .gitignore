@@ -17,9 +17,7 @@ ENV/
 *.sqlite3
 !database/animes.db
 
-# Uploads de capas
-static/uploads/*
-!static/uploads/.gitkeep
+
 
 # Arquivos de log
 *.log
