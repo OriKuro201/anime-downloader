@@ -6,6 +6,21 @@
 
 ---
 
+## [1.2.4] - 2026-06-14
+
+### Configurações padrão
+- Política de exclusão padrão alterada de **penúltimo** para **último assistido**.
+  - Novos animes cadastrados agora excluem o arquivo logo após o último episódio assistido, mantendo menos episódios no disco.
+- Caminho padrão de destino dos animes alterado para `/DATA/Media/Animes`.
+  - Formato: `/DATA/Media/Animes/Nome do Anime/Temporada X`.
+  - O caminho antigo `/mnt/gdrive/Dragflix/Lançamentos atuais` era usado para arquivamento; agora o padrão de download está separado.
+
+### Arquivos alterados
+- `config/settings.py`
+- `CHANGELOG.md`
+
+---
+
 ## [1.2.3] - 2026-06-14
 
 ### Mapeamento Jellyfin

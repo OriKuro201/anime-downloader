@@ -75,10 +75,10 @@ class Colors:
 def gerar_pasta_destino(nome_anime: str, temporada: str) -> str:
     """Gera o caminho padrão de destino para um anime.
 
-    Formato: /mnt/gdrive/Dragflix/Lançamentos atuais/Nome do Anime/Temporada X
+    Formato: /DATA/Media/Animes/Nome do Anime/Temporada X
     """
     import re
-    base = "/mnt/gdrive/Dragflix/Lançamentos atuais"
+    base = "/DATA/Media/Animes"
     nome_limpo = re.sub(r'[\\/*?:"<>|]', "", nome_anime).strip()
     if temporada.isdigit():
         temp_str = f"Temporada {int(temporada)}"
@@ -148,7 +148,7 @@ TELEGRAM_BOT_ATIVO = True
 POLITICA_PENULTIMO = 'penultimo'
 POLITICA_ULTIMO = 'ultimo'
 POLITICA_ARQUIVAR = 'arquivar'
-POLITICA_PADRAO = POLITICA_PENULTIMO
+POLITICA_PADRAO = POLITICA_ULTIMO
 
 # Pasta padrão para arquivamento de episódios assistidos (dentro do GDrive)
 # Pode ser sobrescrita por configuração no banco de dados
