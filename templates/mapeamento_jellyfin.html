@@ -87,72 +87,99 @@
 </div>
 {% endif %}
 
+{% macro tabela_mapeados(lista) %}
+{% if lista %}
+<table class="table table-dark-custom">
+    <thead>
+        <tr>
+            <th>Nome no Jellyfin</th>
+            <th>Anime local</th>
+            <th>Assistidos</th>
+            <th>Política</th>
+            <th>Ações</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for s in lista %}
+        <tr class="row-mapeado">
+            <td>{{ s.nome }}</td>
+            <td>
+                <a href="{{ url_for('detalhes_anime', anime_id=s.anime.id) }}">
+                    {{ s.anime.nome }}
+                </a>
+            </td>
+            <td>
+                {% if s.episodios_assistidos %}
+                    <span class="badge bg-success">{{ s.episodios_assistidos|length }}</span>
+                {% else %}
+                    <span class="badge bg-secondary">0</span>
+                {% endif %}
+            </td>
+            <td>
+                <div class="input-group input-group-sm">
+                    <select class="form-select form-select-sm politica-select" data-anime-id="{{ s.anime.id }}">
+                        <option value="penultimo" {% if s.anime.politica_exclusao == 'penultimo' %}selected{% endif %}>Penúltimo</option>
+                        <option value="ultimo" {% if s.anime.politica_exclusao == 'ultimo' %}selected{% endif %}>Último</option>
+                        <option value="arquivar" {% if s.anime.politica_exclusao == 'arquivar' %}selected{% endif %}>Arquivar</option>
+                    </select>
+                    <button class="btn btn-sm btn-outline-light btn-salvar-politica" data-anime-id="{{ s.anime.id }}">
+                        <i class="bi bi-check"></i>
+                    </button>
+                </div>
+            </td>
+            <td>
+                <button class="btn btn-sm btn-outline-danger btn-desvincular" data-anime-id="{{ s.anime.id }}" title="Remover vínculo">
+                    <i class="bi bi-x-lg"></i> Desvincular
+                </button>
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<p class="text-muted">Nenhuma série nesta categoria.</p>
+{% endif %}
+{% endmacro %}
+
 <!-- Mapeados -->
+{% set mapeados_ultimo = resultado.mapeados|selectattr('anime.politica_exclusao', 'equalto', 'ultimo')|list %}
+{% set mapeados_penultimo = resultado.mapeados|selectattr('anime.politica_exclusao', 'equalto', 'penultimo')|list %}
+{% set mapeados_arquivar = resultado.mapeados|selectattr('anime.politica_exclusao', 'equalto', 'arquivar')|list %}
+
 <div class="card mb-4 border-success">
     <div class="card-header bg-success">
         <h5 class="mb-0"><i class="bi bi-check-circle"></i> Mapeados ({{ resultado.mapeados|length }})</h5>
     </div>
     <div class="card-body">
         {% if resultado.mapeados %}
-        <table class="table table-dark-custom">
-            <thead>
-                <tr>
-                    <th>Nome no Jellyfin</th>
-                    <th>Anime local</th>
-                    <th>Tipo</th>
-                    <th>Assistidos</th>
-                    <th>Política</th>
-                    <th>Ações</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for s in resultado.mapeados %}
-                <tr class="row-mapeado">
-                    <td>{{ s.nome }}</td>
-                    <td>
-                        <a href="{{ url_for('detalhes_anime', anime_id=s.anime.id) }}">
-                            {{ s.anime.nome }}
-                        </a>
-                    </td>
-                    <td>
-                        {% if s.tipo_mapeamento == 'manual' %}
-                            <span class="badge bg-info">Manual</span>
-                        {% elif s.tipo_mapeamento == 'nome_exato' %}
-                            <span class="badge bg-success">Nome exato</span>
-                        {% elif s.tipo_mapeamento == 'fuzzy' %}
-                            <span class="badge bg-primary">Fuzzy {{ (s.score * 100)|int }}%</span>
-                        {% else %}
-                            <span class="badge bg-secondary">-</span>
-                        {% endif %}
-                    </td>
-                    <td>
-                        {% if s.episodios_assistidos %}
-                            <span class="badge bg-success">{{ s.episodios_assistidos|length }}</span>
-                        {% else %}
-                            <span class="badge bg-secondary">0</span>
-                        {% endif %}
-                    </td>
-                    <td>
-                        <div class="input-group input-group-sm">
-                            <select class="form-select form-select-sm politica-select" data-anime-id="{{ s.anime.id }}">
-                                <option value="penultimo" {% if s.anime.politica_exclusao == 'penultimo' %}selected{% endif %}>Penúltimo</option>
-                                <option value="ultimo" {% if s.anime.politica_exclusao == 'ultimo' %}selected{% endif %}>Último</option>
-                                <option value="arquivar" {% if s.anime.politica_exclusao == 'arquivar' %}selected{% endif %}>Arquivar</option>
-                            </select>
-                            <button class="btn btn-sm btn-outline-light btn-salvar-politica" data-anime-id="{{ s.anime.id }}">
-                                <i class="bi bi-check"></i>
-                            </button>
-                        </div>
-                    </td>
-                    <td>
-                        <button class="btn btn-sm btn-outline-danger btn-desvincular" data-anime-id="{{ s.anime.id }}" title="Remover vínculo">
-                            <i class="bi bi-x-lg"></i> Desvincular
-                        </button>
-                    </td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
+
+        <div class="card mb-3 border-danger">
+            <div class="card-header bg-danger">
+                <h6 class="mb-0"><i class="bi bi-trash"></i> Excluir último assistido ({{ mapeados_ultimo|length }})</h6>
+            </div>
+            <div class="card-body">
+                {{ tabela_mapeados(mapeados_ultimo) }}
+            </div>
+        </div>
+
+        <div class="card mb-3 border-warning">
+            <div class="card-header bg-warning" style="color: #000 !important;">
+                <h6 class="mb-0" style="color: #000 !important;"><i class="bi bi-trash"></i> Excluir penúltimo assistido ({{ mapeados_penultimo|length }})</h6>
+            </div>
+            <div class="card-body">
+                {{ tabela_mapeados(mapeados_penultimo) }}
+            </div>
+        </div>
+
+        <div class="card mb-3 border-info">
+            <div class="card-header bg-info">
+                <h6 class="mb-0"><i class="bi bi-archive"></i> Arquivar ({{ mapeados_arquivar|length }})</h6>
+            </div>
+            <div class="card-body">
+                {{ tabela_mapeados(mapeados_arquivar) }}
+            </div>
+        </div>
+
         {% else %}
         <p class="text-muted">Nenhuma série mapeada ainda.</p>
         {% endif %}
@@ -215,11 +242,18 @@
 
 {% block extra_js %}
 <script>
-    document.querySelectorAll('.btn-vincular').forEach(btn => {
-        btn.addEventListener('click', async function() {
-            const jellyfinId = this.dataset.jellyfinId;
+    // Usa event delegation para garantir que botões dentro de tabelas funcionem
+    document.body.addEventListener('click', async function(event) {
+        const btnVincular = event.target.closest('.btn-vincular');
+        const btnSalvarPolitica = event.target.closest('.btn-salvar-politica');
+        const btnDesvincular = event.target.closest('.btn-desvincular');
+
+        if (btnVincular) {
+            event.preventDefault();
+            event.stopPropagation();
+            const jellyfinId = btnVincular.dataset.jellyfinId;
             const select = document.querySelector(`.anime-select[data-jellyfin-id="${jellyfinId}"]`);
-            const animeId = select.value;
+            const animeId = select ? select.value : '';
 
             if (!animeId) {
                 alert('Selecione um anime primeiro');
@@ -242,14 +276,15 @@
             } catch (error) {
                 alert('Erro na requisição: ' + error.message);
             }
-        });
-    });
+            return;
+        }
 
-    document.querySelectorAll('.btn-salvar-politica').forEach(btn => {
-        btn.addEventListener('click', async function() {
-            const animeId = this.dataset.animeId;
+        if (btnSalvarPolitica) {
+            event.preventDefault();
+            event.stopPropagation();
+            const animeId = btnSalvarPolitica.dataset.animeId;
             const select = document.querySelector(`.politica-select[data-anime-id="${animeId}"]`);
-            const politica = select.value;
+            const politica = select ? select.value : '';
 
             try {
                 const response = await fetch('/mapeamento-jellyfin/politica', {
@@ -266,16 +301,19 @@
             } catch (error) {
                 alert('Erro na requisição: ' + error.message);
             }
-        });
-    });
+            return;
+        }
 
-    document.querySelectorAll('.btn-desvincular').forEach(btn => {
-        btn.addEventListener('click', async function() {
-            const animeId = this.dataset.animeId;
+        if (btnDesvincular) {
+            event.preventDefault();
+            event.stopPropagation();
+            const animeId = btnDesvincular.dataset.animeId;
 
             if (!confirm('Tem certeza que deseja remover o vínculo deste anime com o Jellyfin?')) {
                 return;
             }
+
+            console.log('Desvinculando anime_id:', animeId);
 
             try {
                 const response = await fetch('/mapeamento-jellyfin/desvincular', {
@@ -284,6 +322,7 @@
                     body: JSON.stringify({anime_id: animeId})
                 });
                 const data = await response.json();
+                console.log('Resposta desvincular:', data);
                 if (data.ok) {
                     alert('Vínculo removido com sucesso!');
                     location.reload();
@@ -291,9 +330,11 @@
                     alert('Erro: ' + (data.erro || 'Erro desconhecido'));
                 }
             } catch (error) {
+                console.error('Erro ao desvincular:', error);
                 alert('Erro na requisição: ' + error.message);
             }
-        });
+            return;
+        }
     });
 </script>
 {% endblock %}

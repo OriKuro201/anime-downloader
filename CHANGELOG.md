@@ -6,6 +6,23 @@
 
 ---
 
+## [1.2.2] - 2026-06-14
+
+### Mapeamento Jellyfin
+- Corrigido botão **Desvincular** com event delegation para garantir funcionamento.
+- Mapeados divididos em **3 subseções por política**:
+  - Excluir último assistido
+  - Excluir penúltimo assistido
+  - Arquivar
+- Isso facilita visualizar quais séries estão com cada política de exclusão.
+
+### Arquivos alterados
+- `app/__init__.py`
+- `templates/mapeamento_jellyfin.html`
+- `CHANGELOG.md`
+
+---
+
 ## [1.2.1] - 2026-06-14
 
 ### Mapeamento Jellyfin
