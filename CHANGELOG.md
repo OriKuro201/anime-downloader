@@ -6,6 +6,18 @@
 
 ---
 
+## [1.2.5] - 2026-06-14
+
+### Serviço systemd
+- Atualizado `anime-downloader.service` para usar `DOWNLOADS_DIR=/DATA/Media/Animes`.
+- Serviço agora inicia com o novo caminho padrão de downloads.
+
+### Arquivos alterados
+- `anime-downloader.service`
+- `CHANGELOG.md`
+
+---
+
 ## [1.2.4] - 2026-06-14
 
 ### Configurações padrão
