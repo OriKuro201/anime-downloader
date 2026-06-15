@@ -148,15 +148,15 @@ class BaseScraper(ABC):
                 if m3u8:
                     return m3u8
 
-        # 2. Antivirus3 - Zuplay-like player: tenta extrair da página,
-        #    se não conseguir, retorna URL diretamente (yt-dlp às vezes lida com ela)
+        # 2. Antivirus3 - Zuplay-like player: tenta extrair da página.
+        #    NÃO retorna a URL do iframe como fallback pois o yt-dlp não consegue
+        #    processar a página do antivirus3 (Unsupported URL).
         if '/antivirus3/' in src_decoded.lower():
             m3u8 = self._extrair_do_player_embed(iframe_src)
             if m3u8:
                 return m3u8
-            # Fallback: retorna URL diretamente para yt-dlp tentar
-            self._log(f"  Player page sem extração direta, retornando URL para yt-dlp tentar")
-            return iframe_src
+            self._log(f"  Player antivirus3 não retornou vídeo direto, ignorando", 'warning')
+            return None
 
         # 2b. Antivirus2/yes (OdaCDN) - A PÁGINA INTERMEDIÁRIA contém a URL real do CDN
         #    O parâmetro id contém um path relativo, mas a URL real está no jwplayer setup da página
@@ -339,16 +339,26 @@ class BaseScraper(ABC):
 
             # 6. Procura em scripts (sources: [...]) - jwplayer style
             import json
-            script_match = re.search(r'sources\s*:\s*(\[[^\]]+\])', resp.text, re.IGNORECASE)
+            # Tenta capturar array completo de sources com objetos aninhados
+            script_match = re.search(r'sources\s*:\s*(\[.*?\])\s*,', resp.text, re.IGNORECASE | re.DOTALL)
+            if not script_match:
+                script_match = re.search(r'sources\s*:\s*(\[.*?\])\s*\}', resp.text, re.IGNORECASE | re.DOTALL)
             if script_match:
                 try:
-                    sources = json.loads(script_match.group(1))
+                    raw_sources = script_match.group(1)
+                    # Tenta extrair URLs diretamente do raw primeiro
+                    file_urls = re.findall(r'["\']file["\']\s*:\s*["\'](https?://[^"\']+)["\']', raw_sources, re.IGNORECASE)
+                    if file_urls:
+                        self._log(f"Encontrado sources jwplayer com {len(file_urls)} URL(s)")
+                        return file_urls[0]
+                    # Tenta parsear como JSON
+                    sources = json.loads(raw_sources)
                     for source in sources:
                         if isinstance(source, dict) and 'file' in source:
                             return source['file']
                         elif isinstance(source, str):
                             return source
-                except:
+                except Exception as e:
                     pass
 
             # 6b. Procura sources como array de objetos {file: "..."} com aspas simples
@@ -371,10 +381,22 @@ class BaseScraper(ABC):
                 return js_match.group(1)
 
             # 7b. Procura console.log("Vídeo Encontrado:", "URL") - padrão do antivirus3
-            console_match = re.search(r'console\.log\s*\(\s*["\'][^"\']*(?:[Vv][íi]deo|[Ff]ound|[Ee]ncontrado)[^"\']*["\']\s*,\s*["\'](https?://[^"\']+)["\']\s*\)', resp.text, re.IGNORECASE)
+            console_match = re.search(
+                r'console\.log\s*\(\s*["\'][^"\']*(?:[Vv][íi]deo|[Ff]ound|[Ee]ncontrado)[^"\']*["\']\s*,\s*["\'](https?://[^"\']+)["\']\s*\)',
+                resp.text, re.IGNORECASE
+            )
             if console_match:
                 self._log(f"Encontrado console.log com URL: {console_match.group(1)[:60]}...")
                 return console_match.group(1)
+
+            # 7c. Procura console.log sem texto específico: console.log("...", "https://...mp4")
+            console_match2 = re.search(
+                r'console\.log\s*\(\s*["\'][^"\']*["\']\s*,\s*["\'](https?://[^"\']+\.(?:mp4|m3u8)[^"\']*)["\']\s*\)',
+                resp.text, re.IGNORECASE
+            )
+            if console_match2:
+                self._log(f"Encontrado console.log genérico com URL: {console_match2.group(1)[:60]}...")
+                return console_match2.group(1)
 
             # 8. Procura redirecionamento meta refresh
             meta_match = re.search(r'<meta[^>]*http-equiv=["\']refresh["\'][^>]*url=([^"\'>\s]+)',

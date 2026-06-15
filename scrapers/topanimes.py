@@ -292,15 +292,16 @@ class TopAnimesScraper(BaseScraper):
             if not soup:
                 return None
 
-            # Lista de players na ordem de preferência
-            # Player 4 (antivirus3/Discord) e Player 2 (csst/incvideo1) são
+            # Lista de players na ordem de preferência (atualizado para HTML 2026)
+            # Player 3 (csst/incvideo1) e Player 2 (antivirus3/Discord) são
             # os mais confiáveis para download (MP4 direto). OdaCDN (player 1)
-            # usa esteganografia PNG e não é baixável com yt-dlp/ffmpeg.
+            # usa esteganografia PNG e nem sempre é baixável. Abyssplayer (player 4)
+            # é fallback.
             players = [
-                '#source-player-4',  # antivirus3 - Discord MP4 direto
-                '#source-player-2',  # CSST - incvideo1 MP4 direto
-                '#source-player-3',  # Abyssplayer
-                '#source-player-1',  # OdaCDN - esteganografia PNG (não baixável)
+                '#source-player-3',  # CSST/Ruplay - incvideo1 MP4 direto (mais confiável)
+                '#source-player-2',  # Zuplay/antivirus3 - Discord MP4 direto
+                '#source-player-4',  # Aniplay/Abyssplayer - fallback
+                '#source-player-1',  # OdaCDN - m3u8 (fallback)
             ]
 
             # Tenta cada player (com múltiplas variações de seletor)
