@@ -19,6 +19,12 @@ from config.settings import (
     ARQUIVO_PADRAO_DIR, DOWNLOADS_DIR
 )
 
+# Notificador Telegram
+try:
+    from services.telegram import get_notificador
+except ImportError:
+    get_notificador = None
+
 
 class JellyfinService:
     """Integração com servidor Jellyfin via API REST."""
@@ -400,6 +406,7 @@ class JellyfinService:
             eps_para_acao = episodios_assistidos
 
         processados = 0
+        notificacoes = []
         for ep_numero in sorted(eps_para_acao):
             # Só processa uma vez por episódio
             if self.db.is_episodio_processado(anime.id, ep_numero):
@@ -413,17 +420,81 @@ class JellyfinService:
 
             sucesso = False
             acao = 'excluido'
+            acao_label = '🗑️ EXCLUÍDO'
             if politica == POLITICA_ARQUIVAR:
                 sucesso = self._arquivar_episodio(anime, ep_numero, caminho)
                 acao = 'arquivado'
+                acao_label = '📦 ARQUIVADO'
             else:
                 sucesso = self._excluir_episodio(anime, ep_numero, caminho)
 
             if sucesso:
                 self.db.add_episodio_processado(anime.id, ep_numero, acao)
                 processados += 1
+                # Guarda informação para notificação
+                notificacoes.append((ep_numero, acao_label))
+
+        # Notifica via Telegram sobre episódios processados
+        if notificacoes and get_notificador:
+            try:
+                notificador = get_notificador()
+                # Agrupa notificações para não floodar (máximo 10 por mensagem)
+                for i in range(0, len(notificacoes), 10):
+                    chunk = notificacoes[i:i+10]
+                    self._notificar_telegram_processamento(anime, chunk, politica)
+            except Exception as e:
+                self._log(f"Erro ao notificar Telegram: {e}", 'warning', anime.id)
 
         return processados
+
+    def _notificar_telegram_processamento(self, anime: Anime, notificacoes: List[tuple], politica: str):
+        """Envia notificação no Telegram sobre episódios processados pelo Jellyfin."""
+        if not get_notificador:
+            return
+        try:
+            notificador = get_notificador()
+            politica_nome = {
+                POLITICA_PENULTIMO: 'Penúltimo',
+                POLITICA_ULTIMO: 'Último',
+                POLITICA_ARQUIVAR: 'Arquivar'
+            }.get(politica, politica)
+
+            eps_lines = []
+            for ep_num, acao_label in notificacoes:
+                eps_lines.append(f"  {acao_label} – EP {ep_num}")
+
+            mensagem = (
+                f"🎬 <b>JELLYFIN – EPISÓDIOS PROCESSADOS</b>\n\n"
+                f"📺 <b>{anime.nome}</b>\n"
+                f"⚙️ Política: <b>{politica_nome}</b>\n\n"
+                f"📝 Ações realizadas:\n"
+                f"{chr(10).join(eps_lines)}\n\n"
+                f"🤖 Anime Downloader Bot"
+            )
+            notificador.enviar_mensagem(mensagem)
+        except Exception as e:
+            self._log(f"Erro ao enviar notificação Telegram: {e}", 'warning', anime.id)
+
+    def _notificar_telegram_assistidos(self, anime: Anime, assistidos: List[int]):
+        """Envia notificação no Telegram sobre episódios detectados como assistidos no Jellyfin."""
+        if not get_notificador or not assistidos:
+            return
+        try:
+            notificador = get_notificador()
+            # Agrupa para não floodar (máximo 15 por mensagem)
+            for i in range(0, len(assistidos), 15):
+                chunk = sorted(assistidos[i:i+15])
+                eps_str = ", ".join(str(ep) for ep in chunk)
+                mensagem = (
+                    f"👁️ <b>JELLYFIN – EPISÓDIOS ASSISTIDOS</b>\n\n"
+                    f"📺 <b>{anime.nome}</b>\n"
+                    f"🎬 Episódios: <b>{eps_str}</b>\n\n"
+                    f"⏳ Aguardando processamento conforme política de exclusão...\n"
+                    f"🤖 Anime Downloader Bot"
+                )
+                notificador.enviar_mensagem(mensagem)
+        except Exception as e:
+            self._log(f"Erro ao notificar Telegram (assistidos): {e}", 'warning', anime.id)
 
     def processar_anime(self, anime: Anime, user_id: Optional[str] = None) -> Dict[str, Any]:
         """Processa um anime: busca no Jellyfin, detecta assistidos e aplica política."""
@@ -471,6 +542,9 @@ class JellyfinService:
             'info',
             anime.id
         )
+
+        # Notifica no Telegram quais episódios foram detectados como assistidos
+        self._notificar_telegram_assistidos(anime, assistidos)
 
         processados = self._aplicar_politica(anime, assistidos)
         return {

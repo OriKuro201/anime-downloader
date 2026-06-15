@@ -294,10 +294,8 @@ class MonitorService:
         atualizados = 0
         
         for ep in ep_existentes:
-
-        
-            # SKIP_ALREADY_CHECKED: pular se ja tem dados completos
-            if getattr(ep, 'resolucao', None):
+            # Pular apenas se status é completo E tem resolucao (já baixado e verificado)
+            if ep.status_download == 'completo' and getattr(ep, 'resolucao', None):
                 continue
 
             if not ep.url:

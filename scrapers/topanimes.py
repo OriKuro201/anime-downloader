@@ -303,11 +303,30 @@ class TopAnimesScraper(BaseScraper):
                 '#source-player-1',  # OdaCDN - esteganografia PNG (não baixável)
             ]
 
-            # Tenta cada player
+            # Tenta cada player (com múltiplas variações de seletor)
             for player_id in players:
-                player = soup.select_one(f'{player_id}.source-box.on, {player_id}.source-box')
+                # Variações de seletor para maior compatibilidade
+                seletores_player = [
+                    f'{player_id}.source-box.on',
+                    f'{player_id}.source-box',
+                    f'{player_id} .source-box.on',
+                    f'{player_id} .source-box',
+                    f'{player_id}',
+                ]
+                player = None
+                for sel in seletores_player:
+                    player = soup.select_one(sel)
+                    if player:
+                        break
+
                 if player:
-                    iframe = player.select_one('iframe.metaframe')
+                    # Variações de seletor para iframe
+                    iframe = (
+                        player.select_one('iframe.metaframe')
+                        or player.select_one('iframe')
+                        or soup.select_one(f'{player_id} iframe')
+                        or soup.select_one(f'{player_id} iframe.metaframe')
+                    )
                     if iframe:
                         src = iframe.get("src", "")
                         m3u8_url = self.tentar_extrair_m3u8_do_iframe(src)
@@ -320,15 +339,30 @@ class TopAnimesScraper(BaseScraper):
                             self._log(f"EP {ep_num} - m3u8 extraído em {elapsed:.1f}s", 'success')
                             return {**ep, "m3u8": m3u8_url}
 
-            # Se não achou nos players específicos ou todos deram URL igual, tenta qualquer source-box
-            all_players = soup.select('.source-box.on, .source-box')
+            # Se não achou nos players específicos ou todos deram URL igual,
+            # tenta qualquer iframe na página que contenha um player conhecido
+            all_iframes = soup.find_all('iframe')
+            self._log(f"EP {ep_num} - Buscando em {len(all_iframes)} iframe(s) genérico(s)...")
+            for iframe in all_iframes:
+                src = iframe.get("src", "")
+                if src and ('player' in src.lower() or 'embed' in src.lower() or 'video' in src.lower() or 'cdn' in src.lower()):
+                    m3u8_url = self.tentar_extrair_m3u8_do_iframe(src)
+                    if m3u8_url:
+                        if ignorar_url and m3u8_url == ignorar_url:
+                            continue
+                        elapsed = time.time() - start_time
+                        self._log(f"EP {ep_num} - m3u8 extraído (iframe genérico) em {elapsed:.1f}s", 'success')
+                        return {**ep, "m3u8": m3u8_url}
+
+            # Fallback: busca qualquer source-box na página
+            all_players = soup.select('.source-box.on, .source-box, .player-box, .video-box, [class*="player"]')
+            self._log(f"EP {ep_num} - Buscando em {len(all_players)} player(s) alternativo(s)...")
             for player in all_players:
-                iframe = player.select_one('iframe.metaframe')
+                iframe = player.select_one('iframe.metaframe') or player.select_one('iframe')
                 if iframe:
                     src = iframe.get("src", "")
                     m3u8_url = self.tentar_extrair_m3u8_do_iframe(src)
                     if m3u8_url:
-                        # Verifica se não é a URL que estamos ignorando
                         if ignorar_url and m3u8_url == ignorar_url:
                             continue
                         elapsed = time.time() - start_time
