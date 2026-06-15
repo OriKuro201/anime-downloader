@@ -261,7 +261,20 @@ async function verificarAnime(id) {
         const response = await fetch(`/animes/${id}/verificar`, { method: 'POST' });
         const data = await response.json();
 
-        if (data.success) {
+        if (data.success && data.async) {
+            // Verificação em background: faz polling até concluir
+            aguardarTarefa(id, 'verificar', btn, originalText, (result) => {
+                let msg = 'Verificação concluída!';
+                if (result.novos > 0) {
+                    msg += `\n${result.novos} novo(s) episódio(s) encontrado(s).`;
+                } else {
+                    msg += '\nNenhum episódio novo.';
+                }
+                msg += '\n\nURLs dos episódios existentes foram atualizadas.';
+                alert(msg);
+                location.reload();
+            });
+        } else if (data.success) {
             let msg = 'Verificação concluída!';
             if (data.novos > 0) {
                 msg += `\n${data.novos} novo(s) episódio(s) encontrado(s).`;
@@ -273,10 +286,11 @@ async function verificarAnime(id) {
             location.reload();
         } else {
             alert('Erro: ' + (data.error || 'Erro desconhecido'));
+            btn.disabled = false;
+            btn.innerHTML = originalText;
         }
     } catch (error) {
         alert('Erro na requisição: ' + error.message);
-    } finally {
         btn.disabled = false;
         btn.innerHTML = originalText;
     }
@@ -295,24 +309,78 @@ async function baixarPendentes(id) {
         
         console.log('[Download] Resposta:', data);
 
-        if (data.success) {
+        if (data.success && data.async) {
+            // Download em background: faz polling até concluir
+            aguardarTarefa(id, 'baixar', btn, originalText, (result) => {
+                alert(`${result.baixados} episódio(s) baixado(s) com sucesso!`);
+                location.reload();
+            });
+        } else if (data.success) {
             alert(`${data.baixados} episódio(s) baixado(s) com sucesso!`);
             location.reload();
         } else {
             console.error('[Download] Erro:', data.error);
-            // Mostra apenas a primeira linha do erro no alert, o resto no console
             const errorMsg = data.error || 'Erro desconhecido';
             const errorLines = errorMsg.split ? errorMsg.split('\n') : [errorMsg];
             const shortError = errorLines[0];
             alert('Erro: ' + shortError + '\n\nVerifique o console (F12) para detalhes completos.');
+            btn.disabled = false;
+            btn.innerHTML = originalText;
         }
     } catch (error) {
         console.error('[Download] Erro na requisição:', error);
         alert('Erro na requisição: ' + error.message);
-    } finally {
         btn.disabled = false;
         btn.innerHTML = originalText;
     }
+}
+
+function aguardarTarefa(id, tipo, btn, originalText, onComplete) {
+    const tarefaId = `${tipo}_${id}`;
+    let tentativas = 0;
+    const maxTentativas = 360; // 30 minutos (poll a cada 5s)
+
+    const interval = setInterval(async () => {
+        tentativas++;
+        try {
+            const resp = await fetch(`/animes/${id}/status`);
+            const statusData = await resp.json();
+            const tarefa = statusData.tarefas[tarefaId];
+
+            if (!tarefa) {
+                if (tentativas > 5) {
+                    clearInterval(interval);
+                    btn.disabled = false;
+                    btn.innerHTML = originalText;
+                    alert('Não foi possível obter status da tarefa.');
+                }
+                return;
+            }
+
+            if (tarefa.status === 'rodando') {
+                btn.innerHTML = `<i class="bi bi-hourglass-split"></i> ${tipo === 'verificar' ? 'Verificando' : 'Baixando'} (${tentativas * 5}s)...`;
+                return;
+            }
+
+            clearInterval(interval);
+            btn.disabled = false;
+            btn.innerHTML = originalText;
+
+            if (tarefa.status === 'concluido') {
+                onComplete(tarefa);
+            } else {
+                alert('Erro: ' + (tarefa.error || 'Erro desconhecido'));
+            }
+        } catch (err) {
+            console.error('Erro no polling:', err);
+            if (tentativas >= maxTentativas) {
+                clearInterval(interval);
+                btn.disabled = false;
+                btn.innerHTML = originalText;
+                alert('Tempo esgotado aguardando a tarefa.');
+            }
+        }
+    }, 5000);
 }
 
 async function baixarEpisodio(id) {

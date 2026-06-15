@@ -4,6 +4,8 @@ Aplicação Flask para gerenciamento de animes.
 import os
 import re
 import sys
+import threading
+import time
 
 # Adiciona o diretório raiz ao path (necessário quando executa de app/)
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -11,6 +13,7 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from datetime import datetime
+from typing import Dict
 from flask import Flask, render_template, request, redirect, url_for, flash, jsonify, send_from_directory
 from werkzeug.utils import secure_filename
 from database.models import DatabaseManager, Anime, Episodio, Log
@@ -57,6 +60,10 @@ ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'webp'}
 
 db = DatabaseManager()
 monitor = MonitorService(db)
+
+# Controle de tarefas assíncronas (verificar/baixar anime) para evitar timeout do navegador
+_tarefas_lock = threading.Lock()
+_tarefas_em_andamento: Dict[str, Dict] = {}
 
 
 def allowed_file(filename):
@@ -392,22 +399,75 @@ def diagnostico_jellyfin(anime_id):
     return render_template('diagnostico_jellyfin.html', anime=anime, resultado=resultado)
 
 
+def _executar_verificacao_async(anime_id: int, tarefa_id: str):
+    """Executa verificação em background e armazena resultado."""
+    try:
+        anime = db.get_anime(anime_id)
+        if not anime:
+            with _tarefas_lock:
+                _tarefas_em_andamento[tarefa_id] = {
+                    'status': 'erro', 'error': 'Anime não encontrado', 'finalizado_em': time.time()
+                }
+            return
+
+        with _tarefas_lock:
+            _tarefas_em_andamento[tarefa_id]['status'] = 'rodando'
+            _tarefas_em_andamento[tarefa_id]['inicio'] = time.time()
+
+        # Passa atualizar_todos=True para re-extrair URLs de todos os episódios
+        novos = monitor.verificar_anime(anime, atualizar_todos=True)
+
+        with _tarefas_lock:
+            _tarefas_em_andamento[tarefa_id] = {
+                'status': 'concluido', 'success': True, 'novos': novos,
+                'finalizado_em': time.time()
+            }
+    except Exception as e:
+        import traceback
+        error_msg = f"{str(e)}\n{traceback.format_exc()}"
+        print(f"[ERRO] Verificação assíncrona anime {anime_id}:\n{error_msg}")
+        with _tarefas_lock:
+            _tarefas_em_andamento[tarefa_id] = {
+                'status': 'erro', 'success': False, 'error': str(e),
+                'finalizado_em': time.time()
+            }
+
+
 @app.route('/animes/<int:anime_id>/verificar', methods=['POST'])
 def verificar_anime_route(anime_id):
-    """Verifica manualmente por novos episódios e atualiza URLs existentes."""
+    """Inicia verificação assíncrona por novos episódios e atualiza URLs existentes."""
     anime = db.get_anime(anime_id)
     if not anime:
         return jsonify({'success': False, 'error': 'Anime não encontrado'})
 
-    try:
-        # Passa atualizar_todos=True para re-extrair URLs de todos os episódios
-        novos = monitor.verificar_anime(anime, atualizar_todos=True)
-        return jsonify({'success': True, 'novos': novos})
-    except Exception as e:
-        import traceback
-        error_msg = f"{str(e)}\n{traceback.format_exc()}"
-        print(f"[ERRO] Verificação anime {anime_id}:\n{error_msg}")
-        return jsonify({'success': False, 'error': str(e)})
+    tarefa_id = f'verificar_{anime_id}'
+    with _tarefas_lock:
+        # Se já existe uma tarefa rodando, não inicia outra
+        tarefa = _tarefas_em_andamento.get(tarefa_id)
+        if tarefa and tarefa.get('status') == 'rodando':
+            return jsonify({'success': True, 'async': True, 'status': 'rodando', 'message': 'Verificação já está em andamento'})
+        _tarefas_em_andamento[tarefa_id] = {'status': 'iniciando', 'inicio': time.time()}
+
+    threading.Thread(target=_executar_verificacao_async, args=(anime_id, tarefa_id), daemon=True).start()
+    return jsonify({'success': True, 'async': True, 'status': 'iniciando', 'message': 'Verificação iniciada em background'})
+
+
+@app.route('/animes/<int:anime_id>/status', methods=['GET'])
+def status_anime_route(anime_id):
+    """Retorna status de tarefas assíncronas (verificar/baixar) de um anime."""
+    resultado = {}
+    with _tarefas_lock:
+        for tarefa_id in [f'verificar_{anime_id}', f'baixar_{anime_id}']:
+            tarefa = _tarefas_em_andamento.get(tarefa_id)
+            if tarefa:
+                resultado[tarefa_id] = {
+                    'status': tarefa.get('status'),
+                    'success': tarefa.get('success'),
+                    'novos': tarefa.get('novos'),
+                    'baixados': tarefa.get('baixados'),
+                    'error': tarefa.get('error')
+                }
+    return jsonify({'success': True, 'tarefas': resultado})
 
 
 @app.route('/animes/<int:anime_id>/verificar-arquivos', methods=['POST'])
@@ -469,21 +529,55 @@ def extrair_metadados_anime(anime_id):
         return jsonify({'success': False, 'error': str(e)})
 
 
+def _executar_download_async(anime_id: int, tarefa_id: str):
+    """Executa download de pendentes em background e armazena resultado."""
+    try:
+        anime = db.get_anime(anime_id)
+        if not anime:
+            with _tarefas_lock:
+                _tarefas_em_andamento[tarefa_id] = {
+                    'status': 'erro', 'error': 'Anime não encontrado', 'finalizado_em': time.time()
+                }
+            return
+
+        with _tarefas_lock:
+            _tarefas_em_andamento[tarefa_id]['status'] = 'rodando'
+            _tarefas_em_andamento[tarefa_id]['inicio'] = time.time()
+
+        baixados = monitor.baixar_pendentes(anime)
+
+        with _tarefas_lock:
+            _tarefas_em_andamento[tarefa_id] = {
+                'status': 'concluido', 'success': True, 'baixados': baixados,
+                'finalizado_em': time.time()
+            }
+    except Exception as e:
+        import traceback
+        error_msg = f"{str(e)}\n{traceback.format_exc()}"
+        print(f"[ERRO] Download assíncrono anime {anime_id}:\n{error_msg}")
+        with _tarefas_lock:
+            _tarefas_em_andamento[tarefa_id] = {
+                'status': 'erro', 'success': False, 'error': str(e),
+                'finalizado_em': time.time()
+            }
+
+
 @app.route('/animes/<int:anime_id>/baixar', methods=['POST'])
 def baixar_anime(anime_id):
-    """Inicia download dos episódios pendentes."""
+    """Inicia download assíncrono dos episódios pendentes."""
     anime = db.get_anime(anime_id)
     if not anime:
         return jsonify({'success': False, 'error': 'Anime não encontrado'})
 
-    try:
-        baixados = monitor.baixar_pendentes(anime)
-        return jsonify({'success': True, 'baixados': baixados})
-    except Exception as e:
-        import traceback
-        error_msg = f"{str(e)}\n{traceback.format_exc()}"
-        print(f"[ERRO] Download anime {anime_id}:\n{error_msg}")
-        return jsonify({'success': False, 'error': error_msg})
+    tarefa_id = f'baixar_{anime_id}'
+    with _tarefas_lock:
+        tarefa = _tarefas_em_andamento.get(tarefa_id)
+        if tarefa and tarefa.get('status') == 'rodando':
+            return jsonify({'success': True, 'async': True, 'status': 'rodando', 'message': 'Download já está em andamento'})
+        _tarefas_em_andamento[tarefa_id] = {'status': 'iniciando', 'inicio': time.time()}
+
+    threading.Thread(target=_executar_download_async, args=(anime_id, tarefa_id), daemon=True).start()
+    return jsonify({'success': True, 'async': True, 'status': 'iniciando', 'message': 'Download iniciado em background'})
 
 
 @app.route('/episodios/<int:episodio_id>/baixar', methods=['POST'])

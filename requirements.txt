@@ -12,5 +12,8 @@ beautifulsoup4>=4.9.0
 # Utilitários
 lxml>=4.6.0
 
+# Download de vídeos (m3u8/MP4)
+yt-dlp>=2023.0.0
+
 # Opcional - Para melhor performance
 # gunicorn>=20.0.0  # Para produção com WSGI
