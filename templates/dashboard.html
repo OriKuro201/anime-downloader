@@ -35,6 +35,24 @@
             <div class="stat-label">Downloads Completos</div>
         </div>
     </div>
+    <div class="col-md-3">
+        <div class="card stat-card">
+            <div class="stat-number">{{ stats.episodios_assistidos }}</div>
+            <div class="stat-label">Episódios Assistidos</div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="card stat-card">
+            <div class="stat-number">{{ stats.episodios_pendentes_assistir }}</div>
+            <div class="stat-label">Pendentes a Assistir</div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="card stat-card" style="cursor: pointer;" onclick="window.location.href='{{ url_for('erros_downloads') }}'">
+            <div class="stat-number text-danger">{{ stats.episodios_erro }}</div>
+            <div class="stat-label">Erros de Downloads</div>
+        </div>
+    </div>
 </div>
 
 <div class="row g-4">

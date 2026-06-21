@@ -170,6 +170,44 @@
                 </div>
             </div>
         </div>
+
+        <!-- AniList OAuth -->
+        <div class="col-md-12">
+            <div class="card">
+                <div class="card-header">
+                    <h5 class="mb-0"><i class="bi bi-star-fill"></i> AniList OAuth (Favoritos)</h5>
+                </div>
+                <div class="card-body">
+                    <div class="mb-3">
+                        <label for="anilist_client_id" class="form-label">Client ID</label>
+                        <input type="text" class="form-control" id="anilist_client_id" name="anilist_client_id"
+                               value="{{ anilist.client_id }}" placeholder="Seu Client ID do AniList">
+                        <div class="form-text text-muted">
+                            Crie um app em <a href="https://anilist.co/settings/developer" target="_blank" class="text-info">anilist.co/settings/developer</a>
+                            e configure o Redirect URI: <code>{{ anilist.redirect_uri }}</code>
+                        </div>
+                    </div>
+                    <div class="mb-3">
+                        <label for="anilist_client_secret" class="form-label">Client Secret (opcional)</label>
+                        <input type="text" class="form-control" id="anilist_client_secret" name="anilist_client_secret"
+                               value="{{ anilist.client_secret }}" placeholder="Client Secret (se houver)">
+                    </div>
+                    <div class="d-flex gap-2 align-items-center">
+                        {% if anilist.access_token %}
+                        <span class="badge bg-success"><i class="bi bi-check-circle"></i> Autorizado</span>
+                        <a href="{{ url_for('auth_anilist') }}" class="btn btn-outline-primary btn-sm">
+                            <i class="bi bi-arrow-repeat"></i> Reautorizar
+                        </a>
+                        {% else %}
+                        <span class="badge bg-secondary"><i class="bi bi-x-circle"></i> Não autorizado</span>
+                        <a href="{{ url_for('auth_anilist') }}" class="btn btn-primary btn-sm">
+                            <i class="bi bi-box-arrow-in-right"></i> Autorizar no AniList
+                        </a>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+        </div>
     </div>
 
     <div class="mt-4">

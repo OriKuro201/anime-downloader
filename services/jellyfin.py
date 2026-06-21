@@ -414,8 +414,15 @@ class JellyfinService:
 
             caminho = self._caminho_arquivo_episodio(anime, ep_numero)
             if not caminho or not os.path.exists(caminho):
-                # Marca como processado para não tentar de novo (arquivo já sumiu)
-                self.db.add_episodio_processado(anime.id, ep_numero, 'ausente')
+                # Arquivo não existe mais - não marca como processado, apenas loga.
+                # O monitor vai resetar o episódio para pendente no próximo ciclo
+                # para que seja baixado novamente.
+                self._log(
+                    f"Episódio {ep_numero} não encontrado na pasta (arquivo ausente), "
+                    f"pulando processamento. Será baixado novamente.",
+                    'warning',
+                    anime.id
+                )
                 continue
 
             sucesso = False
@@ -531,6 +538,16 @@ class JellyfinService:
                         ep_local = self.db.get_episodio_by_numero(anime.id, local_num)
                         if ep_local:
                             self.db.set_episodio_assistido(ep_local.id, True)
+                            # Garante que o status no painel fique 'completo' se já foi assistido
+                            if ep_local.status_download not in ('completo', 'baixando'):
+                                self.db.update_episodio_status(ep_local.id, 'completo')
+                            # Sincroniza com AniList se houver id_anilist configurado
+                            if anime.id_anilist:
+                                try:
+                                    from services.anilist import sincronizar_assistido_anilist
+                                    sincronizar_assistido_anilist(anime.id_anilist, progress=local_num)
+                                except Exception as e:
+                                    self._log(f"Erro ao sincronizar AniList para ep {local_num}: {e}", 'warning', anime.id)
                     except (ValueError, TypeError):
                         continue
 

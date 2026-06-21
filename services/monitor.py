@@ -26,6 +26,12 @@ try:
 except ImportError:
     JellyfinService = None
 
+# Descoberta de novos lançamentos
+try:
+    from services.discovery import TopAnimesDiscovery
+except ImportError:
+    TopAnimesDiscovery = None
+
 
 class MonitorService:
     """Serviço de monitoramento automático de animes."""
@@ -35,6 +41,7 @@ class MonitorService:
         self.interval_minutes = interval_minutes or DEFAULT_CHECK_INTERVAL_MINUTES
         self.downloader = DownloadService(self.db)
         self.jellyfin = JellyfinService(self.db) if JellyfinService else None
+        self.discovery = TopAnimesDiscovery(self.db) if TopAnimesDiscovery else None
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._status_callback: Optional[Callable] = None
@@ -166,39 +173,48 @@ class MonitorService:
                              'warning', anime.id)
                     continue
 
+                # Verifica se já foi assistido ou processado (apenas para definir status, não para pular)
+                ja_assistido_ou_processado = (
+                    self.db.is_episodio_assistido(anime.id, num_ep) or
+                    self.db.is_episodio_processado(anime.id, num_ep)
+                )
+
                 if is_novo:
-                    # Ignora episódios já assistidos ou processados
-                    if self.db.is_episodio_assistido(anime.id, num_ep) or self.db.is_episodio_processado(anime.id, num_ep):
+                    # Episódio novo - cria registro para aparecer no painel,
+                    # mesmo que já tenha sido assistido/processado pelo Jellyfin.
+                    if ja_assistido_ou_processado:
                         self._log(
-                            f"Episódio {num_ep} já foi assistido/processado, ignorando download",
+                            f"Episódio {num_ep} já assistido/processado, cadastrando como completo no painel",
                             'info',
                             anime.id
                         )
-                        continue
+                        status = 'completo'
+                    else:
+                        # Episódio novo realmente pendente
+                        self._log(f"Novo episódio encontrado: {nome_anime} Ep {num_ep}", anime_id=anime.id)
 
-                    # Episódio novo - cria registro
-                    self._log(f"Novo episódio encontrado: {nome_anime} Ep {num_ep}", anime_id=anime.id)
+                        # Envia notificação WhatsApp (se configurado)
+                        try:
+                            from services.whatsapp import notificar_novo_episodio
+                            notificar_novo_episodio(nome_anime, num_ep)
+                        except Exception as e:
+                            pass
 
-                    # Envia notificação WhatsApp (se configurado)
-                    try:
-                        from services.whatsapp import notificar_novo_episodio
-                        notificar_novo_episodio(nome_anime, num_ep)
-                    except Exception as e:
-                        pass
+                        # Envia notificação Telegram (se configurado)
+                        try:
+                            if get_notificador:
+                                notificador = get_notificador()
+                                notificador.notificar_novo_episodio(
+                                    anime_nome=nome_anime,
+                                    ep_numero=num_ep,
+                                    capa_path=anime.capa,
+                                    anime_id=anime.id,
+                                    url_ep=ep_completo.get('url', '')
+                                )
+                        except Exception as e:
+                            self._log(f"Erro ao notificar Telegram: {e}", 'warning', anime.id)
 
-                    # Envia notificação Telegram (se configurado)
-                    try:
-                        if get_notificador:
-                            notificador = get_notificador()
-                            notificador.notificar_novo_episodio(
-                                anime_nome=nome_anime,
-                                ep_numero=num_ep,
-                                capa_path=anime.capa,
-                                anime_id=anime.id,
-                                url_ep=ep_completo.get('url', '')
-                            )
-                    except Exception as e:
-                        self._log(f"Erro ao notificar Telegram: {e}", 'warning', anime.id)
+                        status = 'pendente'
 
                     episodio = Episodio(
                         anime_id=anime.id,
@@ -206,17 +222,13 @@ class MonitorService:
                         titulo=f"Episódio {num_ep}",
                         url=ep_completo['url'],
                         m3u8_url=ep_completo['m3u8'],
-                        status_download='pendente'
+                        status_download=status
                     )
                     self.db.create_or_update_episodio(episodio)
                     novos_count += 1
                 elif needs_update:
                     # Episódio existe mas queremos atualizar a URL
                     ep_existente = ep_dict[num_ep]
-
-                    # Não atualiza se já foi assistido ou processado
-                    if self.db.is_episodio_assistido(anime.id, num_ep) or self.db.is_episodio_processado(anime.id, num_ep):
-                        continue
 
                     # Verifica se a URL mudou ou se estava com erro
                     url_mudou = ep_existente.m3u8_url != ep_completo['m3u8']
@@ -226,8 +238,8 @@ class MonitorService:
                         ep_existente.url = ep_completo['url']
                         ep_existente.m3u8_url = ep_completo['m3u8']
 
-                        # Se tinha erro, reseta para pendente (mas não se já processado)
-                        if tinha_erro:
+                        # Se tinha erro, reseta para pendente (mas não se já processado/assistido)
+                        if tinha_erro and not ja_assistido_ou_processado:
                             ep_existente.status_download = 'pendente'
                             self._log(f"Ep {num_ep}: URL atualizada e status resetado para pendente",
                                      'info', anime.id)
@@ -785,6 +797,22 @@ class MonitorService:
                 )
         except Exception as e:
             self._log(f"Erro ao notificar resumo Telegram: {e}", 'warning')
+
+        # Discovery de novos lançamentos (Fase 2)
+        if self.discovery:
+            try:
+                self._log("Verificando novos lançamentos no TopAnimes.net...")
+                novos_lancamentos = self.discovery.verificar_novos_lancamentos()
+                if novos_lancamentos:
+                    self._log(f"{len(novos_lancamentos)} novo(s) lançamento(s) descoberto(s)!")
+                    try:
+                        if get_notificador:
+                            notificador = get_notificador()
+                            notificador.notificar_novos_lancamentos(novos_lancamentos)
+                    except Exception as e:
+                        self._log(f"Erro ao notificar novos lançamentos Telegram: {e}", 'warning')
+            except Exception as e:
+                self._log(f"Erro no discovery de novos lançamentos: {e}", 'warning')
 
     def _loop_monitoramento(self):
         """Loop principal do monitoramento."""

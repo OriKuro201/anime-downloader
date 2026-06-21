@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+
+{% block title %}Novos Lançamentos - Anime Downloader{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-3">
+    <h2 class="mb-0"><i class="bi bi-stars"></i> Novos Lançamentos</h2>
+    <div class="d-flex gap-2">
+        <span class="badge bg-primary">Pendentes: {{ stats.pendentes }}</span>
+        <span class="badge bg-secondary">Total: {{ stats.total }}</span>
+    </div>
+</div>
+
+<p class="text-muted mb-4">
+    Lançamentos descobertos automaticamente no <b>TopAnimes.net</b>. 
+    Adicione ao monitoramento ou ignore os que não deseja.
+</p>
+
+{% if lancamentos %}
+<div class="row g-4">
+    {% for l in lancamentos %}
+    <div class="col-md-6 col-lg-4">
+        <div class="card h-100 anime-card">
+            {% if l.capa_url %}
+            <img src="{{ l.capa_url }}" class="anime-capa" alt="{{ l.nome }}" loading="lazy">
+            {% else %}
+            <div class="anime-capa d-flex align-items-center justify-content-center bg-secondary">
+                <i class="bi bi-image fs-1 text-white-50"></i>
+            </div>
+            {% endif %}
+            <div class="card-body">
+                <div class="d-flex justify-content-between align-items-start mb-2">
+                    <h5 class="card-title text-truncate mb-0" title="{{ l.nome }}">{{ l.nome }}</h5>
+                    {% if l.dub_leg %}
+                    <span class="badge bg-info">{{ l.dub_leg }}</span>
+                    {% endif %}
+                </div>
+
+                <p class="card-text text-muted small mb-2">
+                    {% if l.tipo == 'filme' %}
+                    <i class="bi bi-film"></i> <b>Filme</b>
+                    {% else %}
+                    <i class="bi bi-tv"></i> Episódio <b>{{ l.episodio }}</b>
+                    {% endif %}
+                    <span class="mx-1">·</span>
+                    <i class="bi bi-globe"></i> {{ l.site }}
+                </p>
+
+                <p class="card-text small mb-3">
+                    <i class="bi bi-clock"></i> {{ l.verificado_em[:10] if l.verificado_em else 'Hoje' }}
+                </p>
+
+                <div class="d-flex gap-2">
+                    <a href="{{ url_for('novo_anime') }}?nome={{ l.nome | urlencode }}&url={{ l.url_topanimes | urlencode }}&site=topanimes" class="btn btn-sm btn-primary flex-fill">
+                        <i class="bi bi-plus-lg"></i> Adicionar
+                    </a>
+                    <button class="btn btn-sm btn-outline-danger" onclick="ignorarLancamento({{ l.id }}, this)" title="Ignorar">
+                        <i class="bi bi-trash"></i>
+                    </button>
+                    <a href="{{ l.url_topanimes }}" target="_blank" class="btn btn-sm btn-outline-secondary" title="Abrir no site">
+                        <i class="bi bi-box-arrow-up-right"></i>
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+{% else %}
+<div class="text-center py-5">
+    <i class="bi bi-stars fs-1 text-muted"></i>
+    <h4 class="mt-3">Nenhum lançamento novo encontrado</h4>
+    <p class="text-muted">
+        O discovery verifica o TopAnimes.net a cada ciclo do monitor.<br>
+        Execute uma verificação manual ou aguarde o próximo ciclo.
+    </p>
+    <button class="btn btn-primary" onclick="verificarAgora()">
+        <i class="bi bi-arrow-repeat"></i> Verificar Agora
+    </button>
+</div>
+{% endif %}
+
+<script>
+async function ignorarLancamento(id, btn) {
+    if (!confirm('Ignorar este lançamento? Ele não aparecerá mais aqui.')) return;
+    btn.disabled = true;
+    btn.innerHTML = '<i class="bi bi-hourglass-split"></i>';
+    try {
+        const response = await fetch(`/api/novos-lancamentos/${id}/ignorar`, { method: 'POST' });
+        const data = await response.json();
+        if (data.success) {
+            btn.closest('.col-md-6').remove();
+        } else {
+            alert('Erro ao ignorar');
+            btn.disabled = false;
+            btn.innerHTML = '<i class="bi bi-trash"></i>';
+        }
+    } catch (error) {
+        alert('Erro na requisição: ' + error.message);
+        btn.disabled = false;
+        btn.innerHTML = '<i class="bi bi-trash"></i>';
+    }
+}
+
+async function verificarAgora() {
+    try {
+        const response = await fetch('/monitor/verificar', { method: 'POST' });
+        const data = await response.json();
+        if (data.success) {
+            alert('Verificação iniciada! Aguarde alguns minutos e recarregue a página.');
+        } else {
+            alert('Erro: ' + (data.error || 'Erro desconhecido'));
+        }
+    } catch (error) {
+        alert('Erro na requisição: ' + error.message);
+    }
+}
+</script>
+{% endblock %}

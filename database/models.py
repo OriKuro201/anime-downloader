@@ -3,6 +3,7 @@ Modelos de dados e gerenciamento do banco de dados SQLite.
 """
 import sqlite3
 import os
+from contextlib import contextmanager
 from datetime import datetime
 from dataclasses import dataclass, asdict
 from typing import List, Optional, Dict, Any
@@ -13,15 +14,22 @@ from config.settings import DATABASE_PATH, DATA_DIR
 class Anime:
     id: Optional[int] = None
     nome: str = ""
-    capa: str = ""
+    capa: str = ""  # Capa local (upload)
+    capa_url: str = ""  # URL externa da capa (AniList/TMDB)
     url: str = ""
     site: str = ""
     pasta_destino: str = ""
     temporada: str = "01"  # Formato: 01, 02, 03, OVA, Especial
-    episodio_inicial: int = 1  # Número do primeiro episódio (para animes que começam em outro número)
-    baixar_a_partir_do_ep: int = 0  # Se > 0, só baixa episódios >= a este número (ignora eps anteriores)
+    episodio_inicial: int = 1
+    baixar_a_partir_do_ep: int = 0
     politica_exclusao: str = "penultimo"  # penultimo, ultimo, arquivar
     jellyfin_id: str = ""  # ID da série no Jellyfin para mapeamento direto
+    sinopse: str = ""
+    total_eps: int = 0
+    ano: int = 0
+    generos: str = ""  # separados por vírgula
+    id_anilist: int = 0
+    id_tmdb: int = 0
     ativo: bool = True
     ultimo_episodio_encontrado: int = 0
     ultimo_episodio_baixado: int = 0
@@ -75,6 +83,25 @@ class Log:
         return asdict(self)
 
 
+@dataclass
+class NovoLancamento:
+    id: Optional[int] = None
+    nome: str = ""
+    url_topanimes: str = ""
+    episodio: str = ""  # "8", "Filme", etc.
+    tipo: str = "episodio"  # episodio, filme, ova
+    site: str = "topanimes"
+    data_lancamento: str = ""
+    verificado_em: str = ""
+    ignorado: int = 0  # 0/1
+    adicionado_como_anime_id: Optional[int] = None
+    capa_url: str = ""  # URL da capa do topanimes
+    dub_leg: str = ""  # DUB, LEG, CH, ou vazio
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
 class DatabaseManager:
     def __init__(self, db_path: str = DATABASE_PATH):
         self.db_path = db_path
@@ -84,10 +111,18 @@ class DatabaseManager:
     def _ensure_db_directory(self):
         os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
 
+    @contextmanager
     def _get_connection(self):
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
-        return conn
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     def _init_db(self):
         with self._get_connection() as conn:
@@ -99,6 +134,7 @@ class DatabaseManager:
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     nome TEXT NOT NULL,
                     capa TEXT DEFAULT '',
+                    capa_url TEXT DEFAULT '',
                     url TEXT NOT NULL,
                     site TEXT NOT NULL,
                     pasta_destino TEXT DEFAULT '',
@@ -107,6 +143,12 @@ class DatabaseManager:
                     baixar_a_partir_do_ep INTEGER DEFAULT 0,
                     politica_exclusao TEXT DEFAULT 'penultimo',
                     jellyfin_id TEXT DEFAULT '',
+                    sinopse TEXT DEFAULT '',
+                    total_eps INTEGER DEFAULT 0,
+                    ano INTEGER DEFAULT 0,
+                    generos TEXT DEFAULT '',
+                    id_anilist INTEGER DEFAULT 0,
+                    id_tmdb INTEGER DEFAULT 0,
                     ativo INTEGER DEFAULT 1,
                     ultimo_episodio_encontrado INTEGER DEFAULT 0,
                     ultimo_episodio_baixado INTEGER DEFAULT 0,
@@ -144,6 +186,21 @@ class DatabaseManager:
                 cursor.execute("SELECT jellyfin_id FROM animes LIMIT 1")
             except sqlite3.OperationalError:
                 cursor.execute("ALTER TABLE animes ADD COLUMN jellyfin_id TEXT DEFAULT ''")
+
+            # Migrações Fase 1: metadados APIs
+            for coluna, tipo in [
+                ('capa_url', 'TEXT DEFAULT ""'),
+                ('sinopse', 'TEXT DEFAULT ""'),
+                ('total_eps', 'INTEGER DEFAULT 0'),
+                ('ano', 'INTEGER DEFAULT 0'),
+                ('generos', 'TEXT DEFAULT ""'),
+                ('id_anilist', 'INTEGER DEFAULT 0'),
+                ('id_tmdb', 'INTEGER DEFAULT 0'),
+            ]:
+                try:
+                    cursor.execute(f"SELECT {coluna} FROM animes LIMIT 1")
+                except sqlite3.OperationalError:
+                    cursor.execute(f"ALTER TABLE animes ADD COLUMN {coluna} {tipo}")
 
             # Tabela de episódios
             cursor.execute("""
@@ -278,6 +335,25 @@ class DatabaseManager:
                 )
             """)
 
+            # Tabela de novos lançamentos descobertos (Fase 2)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS novos_lancamentos (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    nome TEXT NOT NULL,
+                    url_topanimes TEXT NOT NULL,
+                    episodio TEXT DEFAULT '',
+                    tipo TEXT DEFAULT 'episodio',
+                    site TEXT DEFAULT 'topanimes',
+                    data_lancamento TEXT DEFAULT '',
+                    verificado_em TEXT DEFAULT CURRENT_TIMESTAMP,
+                    ignorado INTEGER DEFAULT 0,
+                    adicionado_como_anime_id INTEGER DEFAULT NULL,
+                    capa_url TEXT DEFAULT '',
+                    dub_leg TEXT DEFAULT '',
+                    UNIQUE(nome, url_topanimes, episodio, dub_leg)
+                )
+            """)
+
             conn.commit()
 
     # ===== Operações com Animes =====
@@ -286,9 +362,9 @@ class DatabaseManager:
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("""
-                INSERT INTO animes (nome, capa, url, site, pasta_destino, temporada, episodio_inicial, baixar_a_partir_do_ep, politica_exclusao, jellyfin_id, ativo, criado_em, atualizado_em)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-            """, (anime.nome, anime.capa, anime.url, anime.site, anime.pasta_destino, anime.temporada, anime.episodio_inicial, anime.baixar_a_partir_do_ep, anime.politica_exclusao, anime.jellyfin_id, 1 if anime.ativo else 0))
+                INSERT INTO animes (nome, capa, capa_url, url, site, pasta_destino, temporada, episodio_inicial, baixar_a_partir_do_ep, politica_exclusao, jellyfin_id, sinopse, total_eps, ano, generos, id_anilist, id_tmdb, ativo, criado_em, atualizado_em)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            """, (anime.nome, anime.capa, anime.capa_url, anime.url, anime.site, anime.pasta_destino, anime.temporada, anime.episodio_inicial, anime.baixar_a_partir_do_ep, anime.politica_exclusao, anime.jellyfin_id, anime.sinopse, anime.total_eps, anime.ano, anime.generos, anime.id_anilist, anime.id_tmdb, 1 if anime.ativo else 0))
             conn.commit()
             return cursor.lastrowid
 
@@ -321,11 +397,13 @@ class DatabaseManager:
             cursor = conn.cursor()
             cursor.execute("""
                 UPDATE animes SET
-                    nome = ?, capa = ?, url = ?, site = ?, pasta_destino = ?, temporada = ?, episodio_inicial = ?, baixar_a_partir_do_ep = ?, politica_exclusao = ?, jellyfin_id = ?,
+                    nome = ?, capa = ?, capa_url = ?, url = ?, site = ?, pasta_destino = ?, temporada = ?, episodio_inicial = ?, baixar_a_partir_do_ep = ?, politica_exclusao = ?, jellyfin_id = ?,
+                    sinopse = ?, total_eps = ?, ano = ?, generos = ?, id_anilist = ?, id_tmdb = ?,
                     ativo = ?, ultimo_episodio_encontrado = ?, ultimo_episodio_baixado = ?,
                     atualizado_em = CURRENT_TIMESTAMP
                 WHERE id = ?
-            """, (anime.nome, anime.capa, anime.url, anime.site, anime.pasta_destino, anime.temporada, anime.episodio_inicial, anime.baixar_a_partir_do_ep, anime.politica_exclusao, anime.jellyfin_id,
+            """, (anime.nome, anime.capa, anime.capa_url, anime.url, anime.site, anime.pasta_destino, anime.temporada, anime.episodio_inicial, anime.baixar_a_partir_do_ep, anime.politica_exclusao, anime.jellyfin_id,
+                  anime.sinopse, anime.total_eps, anime.ano, anime.generos, anime.id_anilist, anime.id_tmdb,
                   1 if anime.ativo else 0, anime.ultimo_episodio_encontrado, anime.ultimo_episodio_baixado, anime.id))
             conn.commit()
             return cursor.rowcount > 0
@@ -629,6 +707,7 @@ class DatabaseManager:
             id=row['id'],
             nome=row['nome'],
             capa=row['capa'],
+            capa_url=row['capa_url'] if 'capa_url' in keys else '',
             url=row['url'],
             site=row['site'],
             pasta_destino=row['pasta_destino'],
@@ -637,6 +716,12 @@ class DatabaseManager:
             baixar_a_partir_do_ep=row['baixar_a_partir_do_ep'] if 'baixar_a_partir_do_ep' in keys else 0,
             politica_exclusao=row['politica_exclusao'] if 'politica_exclusao' in keys else 'penultimo',
             jellyfin_id=row['jellyfin_id'] if 'jellyfin_id' in keys else '',
+            sinopse=row['sinopse'] if 'sinopse' in keys else '',
+            total_eps=row['total_eps'] if 'total_eps' in keys else 0,
+            ano=row['ano'] if 'ano' in keys else 0,
+            generos=row['generos'] if 'generos' in keys else '',
+            id_anilist=row['id_anilist'] if 'id_anilist' in keys else 0,
+            id_tmdb=row['id_tmdb'] if 'id_tmdb' in keys else 0,
             ativo=bool(row['ativo']),
             ultimo_episodio_encontrado=row['ultimo_episodio_encontrado'],
             ultimo_episodio_baixado=row['ultimo_episodio_baixado'],
@@ -842,6 +927,23 @@ class DatabaseManager:
             cursor.execute('SELECT COUNT(*) FROM episodios WHERE status_download = "erro"')
             episodios_erro = cursor.fetchone()[0]
 
+            cursor.execute('SELECT COUNT(*) FROM episodios WHERE assistido = 1')
+            episodios_assistidos = cursor.fetchone()[0]
+
+            cursor.execute('SELECT COUNT(*) FROM episodios WHERE status_download = "completo" AND assistido = 0')
+            episodios_pendentes_assistir = cursor.fetchone()[0]
+
+            # Animes com erros (para filtro rápido na tela de erros)
+            cursor.execute("""
+                SELECT DISTINCT a.id, a.nome, a.capa, COUNT(e.id) as qtd_erros
+                FROM animes a
+                JOIN episodios e ON a.id = e.anime_id
+                WHERE e.status_download = 'erro'
+                GROUP BY a.id, a.nome, a.capa
+                ORDER BY qtd_erros DESC
+            """)
+            animes_com_erro = cursor.fetchall()
+
             # Últimos episódios baixados
             cursor.execute("""
                 SELECT e.*, a.nome as anime_nome FROM episodios e
@@ -867,9 +969,77 @@ class DatabaseManager:
                 'episodios_completos': episodios_completos,
                 'episodios_baixando': episodios_baixando,
                 'episodios_erro': episodios_erro,
+                'episodios_assistidos': episodios_assistidos,
+                'episodios_pendentes_assistir': episodios_pendentes_assistir,
+                'animes_com_erro': [dict(row) for row in animes_com_erro],
                 'ultimos_baixados': [dict(row) for row in ultimos_baixados],
                 'ultimos_erros': [dict(row) for row in ultimos_erros]
             }
+
+
+    # ===== Operações com Novos Lançamentos (Discovery) =====
+
+    def create_novo_lancamento(self, lancamento: NovoLancamento) -> int:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                INSERT INTO novos_lancamentos (nome, url_topanimes, episodio, tipo, site, data_lancamento, verificado_em, ignorado, adicionado_como_anime_id, capa_url, dub_leg)
+                VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?, ?, ?, ?)
+                ON CONFLICT(nome, url_topanimes, episodio, dub_leg) DO UPDATE SET
+                    verificado_em = excluded.verificado_em,
+                    data_lancamento = excluded.data_lancamento,
+                    capa_url = excluded.capa_url
+            """, (lancamento.nome, lancamento.url_topanimes, lancamento.episodio, lancamento.tipo, lancamento.site, lancamento.data_lancamento, lancamento.ignorado, lancamento.adicionado_como_anime_id, lancamento.capa_url, lancamento.dub_leg))
+            conn.commit()
+            return cursor.lastrowid or lancamento.id
+
+    def get_novos_lancamentos(self, ignorados: bool = False, limit: int = 100) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            if ignorados:
+                cursor.execute('SELECT * FROM novos_lancamentos ORDER BY verificado_em DESC LIMIT ?', (limit,))
+            else:
+                cursor.execute('SELECT * FROM novos_lancamentos WHERE ignorado = 0 AND adicionado_como_anime_id IS NULL ORDER BY verificado_em DESC LIMIT ?', (limit,))
+            rows = cursor.fetchall()
+            return [dict(row) for row in rows]
+
+    def get_novo_lancamento(self, lancamento_id: int) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute('SELECT * FROM novos_lancamentos WHERE id = ?', (lancamento_id,))
+            row = cursor.fetchone()
+            return dict(row) if row else None
+
+    def ignorar_novo_lancamento(self, lancamento_id: int) -> bool:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute('UPDATE novos_lancamentos SET ignorado = 1 WHERE id = ?', (lancamento_id,))
+            conn.commit()
+            return cursor.rowcount > 0
+
+    def vincular_novo_lancamento(self, lancamento_id: int, anime_id: int) -> bool:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute('UPDATE novos_lancamentos SET adicionado_como_anime_id = ? WHERE id = ?', (anime_id, lancamento_id))
+            conn.commit()
+            return cursor.rowcount > 0
+
+    def is_lancamento_existente(self, nome: str, episodio: str, dub_leg: str = '') -> bool:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute('SELECT 1 FROM novos_lancamentos WHERE nome = ? AND episodio = ? AND dub_leg = ?', (nome, episodio, dub_leg))
+            return cursor.fetchone() is not None
+
+    def get_stats_novos_lancamentos(self) -> Dict[str, Any]:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute('SELECT COUNT(*) FROM novos_lancamentos')
+            total = cursor.fetchone()[0]
+            cursor.execute('SELECT COUNT(*) FROM novos_lancamentos WHERE ignorado = 0 AND adicionado_como_anime_id IS NULL')
+            pendentes = cursor.fetchone()[0]
+            cursor.execute('SELECT COUNT(*) FROM novos_lancamentos WHERE adicionado_como_anime_id IS NOT NULL')
+            adicionados = cursor.fetchone()[0]
+            return {'total': total, 'pendentes': pendentes, 'adicionados': adicionados, 'ignorados': total - pendentes - adicionados}
 
 
 # Instância global do banco de dados

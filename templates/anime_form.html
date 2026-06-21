@@ -17,7 +17,36 @@
                     <div class="mb-3">
                         <label for="nome" class="form-label">Nome do Anime *</label>
                         <input type="text" class="form-control" id="nome" name="nome"
-                               value="{{ anime.nome if anime else '' }}" required>
+                               value="{{ anime.nome if anime else '' }}" required
+                               autocomplete="off">
+                        <div class="form-text text-muted">
+                            Digite o nome para buscar metadados na AniList automaticamente
+                        </div>
+                        <div id="anilist-resultados" class="list-group mt-2" style="display:none; max-height: 300px; overflow-y: auto;"></div>
+                    </div>
+
+                    <!-- Campos hidden para metadados da API -->
+                    <input type="hidden" id="sinopse" name="sinopse" value="{{ anime.sinopse if anime else '' }}">
+                    <input type="hidden" id="total_eps" name="total_eps" value="{{ anime.total_eps if anime else 0 }}">
+                    <input type="hidden" id="ano" name="ano" value="{{ anime.ano if anime else 0 }}">
+                    <input type="hidden" id="generos" name="generos" value="{{ anime.generos if anime else '' }}">
+                    <input type="hidden" id="id_anilist" name="id_anilist" value="{{ anime.id_anilist if anime else 0 }}">
+                    <input type="hidden" id="id_tmdb" name="id_tmdb" value="{{ anime.id_tmdb if anime else 0 }}">
+                    <input type="hidden" id="capa_url" name="capa_url" value="{{ anime.capa_url if anime else '' }}">
+
+                    <div class="mb-3" id="meta-preview" style="{{ 'display:none;' if not anime or not anime.sinopse else '' }}">
+                        <div class="card">
+                            <div class="card-body p-2">
+                                <div class="d-flex gap-3">
+                                    <img id="preview-capa" src="{{ anime.capa_url if anime and anime.capa_url else '' }}" alt="Capa" style="max-height: 120px; border-radius: 6px; display: {{ 'block' if anime and anime.capa_url else 'none' }};">
+                                    <div>
+                                        <p id="preview-sinopse" class="mb-1 small text-muted" style="max-height: 100px; overflow-y: auto;">{{ anime.sinopse if anime else '' }}</p>
+                                        <p id="preview-meta" class="mb-0 small text-secondary"></p>
+                                    </div>
+                                </div>
+                                <button type="button" class="btn btn-sm btn-outline-secondary mt-2 w-100" onclick="limparMeta()">Limpar metadados da API</button>
+                            </div>
+                        </div>
                     </div>
 
                     <div class="mb-3">
@@ -213,4 +242,107 @@ function confirmarExclusao() {
 }
 </script>
 {% endif %}
+
+<script>
+// Busca auto-complete na AniList
+let anilistTimeout = null;
+const nomeInput = document.getElementById('nome');
+const resultadosDiv = document.getElementById('anilist-resultados');
+
+nomeInput.addEventListener('input', function() {
+    clearTimeout(anilistTimeout);
+    const q = this.value.trim();
+    if (q.length < 3) {
+        resultadosDiv.style.display = 'none';
+        resultadosDiv.innerHTML = '';
+        return;
+    }
+    anilistTimeout = setTimeout(() => buscarAniList(q), 400);
+});
+
+function buscarAniList(q) {
+    fetch('/api/buscar-anilist?q=' + encodeURIComponent(q))
+        .then(r => r.json())
+        .then(data => {
+            if (!Array.isArray(data) || data.length === 0) {
+                resultadosDiv.style.display = 'none';
+                return;
+            }
+            resultadosDiv.innerHTML = '';
+            data.forEach(item => {
+                const div = document.createElement('div');
+                div.className = 'list-group-item list-group-item-action d-flex align-items-center gap-2';
+                div.style.cursor = 'pointer';
+                const img = item.capa_url ? `<img src="${item.capa_url}" style="width:40px;height:60px;object-fit:cover;border-radius:4px;">` : '';
+                const generos = item.generos && item.generos.length ? item.generos.slice(0,3).join(', ') : '';
+                const meta = [
+                    item.ano ? item.ano : '',
+                    item.formato ? item.formato : '',
+                    item.total_eps ? item.total_eps + ' eps' : '',
+                    generos
+                ].filter(Boolean).join(' · ');
+                div.innerHTML = `${img}<div class="flex-grow-1"><div class="fw-bold small">${item.nome}</div><div class="text-muted" style="font-size:0.75rem">${meta}</div></div>`;
+                div.addEventListener('click', () => preencherMeta(item));
+                resultadosDiv.appendChild(div);
+            });
+            resultadosDiv.style.display = 'block';
+        })
+        .catch(e => console.error('Erro AniList:', e));
+}
+
+function preencherMeta(item) {
+    document.getElementById('nome').value = item.nome;
+    document.getElementById('sinopse').value = item.sinopse || '';
+    document.getElementById('total_eps').value = item.total_eps || 0;
+    document.getElementById('ano').value = item.ano || 0;
+    document.getElementById('generos').value = (item.generos || []).join(', ');
+    document.getElementById('id_anilist').value = item.id_anilist || 0;
+    document.getElementById('id_tmdb').value = item.id_tmdb || 0;
+    document.getElementById('capa_url').value = item.capa_url || '';
+
+    // Atualiza preview
+    const previewDiv = document.getElementById('meta-preview');
+    const previewCapa = document.getElementById('preview-capa');
+    const previewSinopse = document.getElementById('preview-sinopse');
+    const previewMeta = document.getElementById('preview-meta');
+
+    if (item.capa_url) {
+        previewCapa.src = item.capa_url;
+        previewCapa.style.display = 'block';
+    } else {
+        previewCapa.style.display = 'none';
+    }
+    previewSinopse.textContent = item.sinopse || '';
+    const metaText = [
+        item.ano ? 'Ano: ' + item.ano : '',
+        item.formato ? 'Formato: ' + item.formato : '',
+        item.total_eps ? 'Eps: ' + item.total_eps : '',
+        (item.generos || []).join(', ')
+    ].filter(Boolean).join(' · ');
+    previewMeta.textContent = metaText;
+    previewDiv.style.display = 'block';
+
+    resultadosDiv.style.display = 'none';
+    resultadosDiv.innerHTML = '';
+}
+
+function limparMeta() {
+    document.getElementById('sinopse').value = '';
+    document.getElementById('total_eps').value = 0;
+    document.getElementById('ano').value = 0;
+    document.getElementById('generos').value = '';
+    document.getElementById('id_anilist').value = 0;
+    document.getElementById('id_tmdb').value = 0;
+    document.getElementById('capa_url').value = '';
+    document.getElementById('meta-preview').style.display = 'none';
+    document.getElementById('preview-capa').style.display = 'none';
+}
+
+// Fecha resultados ao clicar fora
+document.addEventListener('click', function(e) {
+    if (!nomeInput.contains(e.target) && !resultadosDiv.contains(e.target)) {
+        resultadosDiv.style.display = 'none';
+    }
+});
+</script>
 {% endblock %}

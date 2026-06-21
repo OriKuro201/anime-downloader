@@ -20,23 +20,32 @@
             </div>
         </div>
 
-        <div class="btn-group" role="group">
-            <input type="radio" class="btn-check" name="visualizacao" id="visao-grade" value="grade" checked>
-            <label class="btn btn-outline-primary" for="visao-grade" title="Visualização em grade">
-                <i class="bi bi-grid-3x3-gap"></i> Grade
-            </label>
+        <div class="d-flex gap-2 align-items-center">
+            <div class="btn-group" role="group" aria-label="Filtro de erros">
+                <input type="checkbox" class="btn-check" id="filtro-erros" autocomplete="off">
+                <label class="btn btn-outline-danger" for="filtro-erros" title="Mostrar apenas animes com erros de download">
+                    <i class="bi bi-exclamation-triangle"></i> Só erros
+                </label>
+            </div>
 
-            <input type="radio" class="btn-check" name="visualizacao" id="visao-lista" value="lista">
-            <label class="btn btn-outline-primary" for="visao-lista" title="Visualização em lista">
-                <i class="bi bi-list-ul"></i> Lista
-            </label>
+            <div class="btn-group" role="group">
+                <input type="radio" class="btn-check" name="visualizacao" id="visao-grade" value="grade" checked>
+                <label class="btn btn-outline-primary" for="visao-grade" title="Visualização em grade">
+                    <i class="bi bi-grid-3x3-gap"></i> Grade
+                </label>
+
+                <input type="radio" class="btn-check" name="visualizacao" id="visao-lista" value="lista">
+                <label class="btn btn-outline-primary" for="visao-lista" title="Visualização em lista">
+                    <i class="bi bi-list-ul"></i> Lista
+                </label>
+            </div>
         </div>
     </div>
 </div>
 
 <div id="container-grade" class="row g-4">
     {% for anime in animes %}
-    <div class="col-md-6 col-lg-4 anime-item" data-nome="{{ anime.nome|lower }}">
+    <div class="col-md-6 col-lg-4 anime-item" data-nome="{{ anime.nome|lower }}" data-erros="{{ anime.ep_erro }}">
         <div class="card anime-card h-100">
             {% if anime.capa %}
             <img src="{{ url_for('static', filename=anime.capa) }}" class="anime-capa" alt="{{ anime.nome }}">
@@ -99,7 +108,7 @@
         <div class="card-body p-0">
             <div class="list-group list-group-flush">
                 {% for anime in animes %}
-                <div class="list-group-item anime-item" data-nome="{{ anime.nome|lower }}" style="background: transparent; border-color: rgba(255,255,255,0.1);">
+                <div class="list-group-item anime-item" data-nome="{{ anime.nome|lower }}" data-erros="{{ anime.ep_erro }}" style="background: transparent; border-color: rgba(255,255,255,0.1);">
                     <div class="d-flex align-items-center gap-3 py-2">
                         {% if anime.capa %}
                         <img src="{{ url_for('static', filename=anime.capa) }}" alt="{{ anime.nome }}" style="width: 80px; height: 110px; object-fit: cover; border-radius: 8px; flex-shrink: 0;">
@@ -171,6 +180,7 @@
 const pesquisa = document.getElementById('pesquisa-anime');
 const visaoGrade = document.getElementById('visao-grade');
 const visaoLista = document.getElementById('visao-lista');
+const filtroErros = document.getElementById('filtro-erros');
 const containerGrade = document.getElementById('container-grade');
 const containerLista = document.getElementById('container-lista');
 const semResultados = document.getElementById('sem-resultados');
@@ -202,11 +212,15 @@ function alternarVisualizacao() {
 
 function filtrar() {
     const termo = pesquisa.value.toLowerCase().trim();
+    const soErros = filtroErros && filtroErros.checked;
     let visiveis = 0;
 
     itens.forEach(item => {
         const nome = item.dataset.nome;
-        const visivel = nome.includes(termo);
+        const erros = parseInt(item.dataset.erros || '0', 10);
+        const matchNome = nome.includes(termo);
+        const matchErros = !soErros || erros > 0;
+        const visivel = matchNome && matchErros;
         item.classList.toggle('d-none', !visivel);
         if (visivel) visiveis++;
     });
@@ -219,6 +233,9 @@ function filtrar() {
 visaoGrade.addEventListener('change', alternarVisualizacao);
 visaoLista.addEventListener('change', alternarVisualizacao);
 pesquisa.addEventListener('input', filtrar);
+if (filtroErros) {
+    filtroErros.addEventListener('change', filtrar);
+}
 
 carregarPreferencia();
 

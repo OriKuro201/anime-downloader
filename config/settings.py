@@ -130,11 +130,11 @@ WHATSAPP_MENSAGEM = "🎌 *NOVO EPISÓDIO ENCONTRADO!* 🎌\n\n📺 *Anime:* {an
 # 2. Envie uma mensagem para o bot e obtenha seu chat_id via /getUpdates
 # 3. Preencha as variáveis abaixo
 
-# Token do bot (obtido do @BotFather)
+# Token do bot (obtido do @BotFather). SEM ISSO, notificações NÃO FUNCIONAM!
 TELEGRAM_TOKEN = os.environ.get('TELEGRAM_TOKEN', '')
 
 # Seu Chat ID (número, pode ser negativo para grupos)
-TELEGRAM_CHAT_ID = "6863408979"
+TELEGRAM_CHAT_ID = os.environ.get('TELEGRAM_CHAT_ID', '6863408979')
 
 # Ativar notificações automáticas (quando encontra eps e ao final de cada ciclo)
 TELEGRAM_NOTIFICACOES_ATIVAS = True
@@ -153,3 +153,13 @@ POLITICA_PADRAO = POLITICA_ULTIMO
 # Pasta padrão para arquivamento de episódios assistidos (dentro do GDrive)
 # Pode ser sobrescrita por configuração no banco de dados
 ARQUIVO_PADRAO_DIR = os.environ.get('ARQUIVO_PADRAO_DIR', '/DATA/Media/Arquivo')
+
+# =============================================================================
+# CONFIGURAÇÕES ANILIST (OAuth + Favoritos)
+# =============================================================================
+# 1. Crie um app em https://anilist.co/settings/developer
+# 2. Configure o Redirect URI para: http://seu-ip:5000/auth/anilist/callback
+# 3. Preencha o Client ID abaixo (ou via variável de ambiente ANILIST_CLIENT_ID)
+
+ANILIST_CLIENT_ID = os.environ.get('ANILIST_CLIENT_ID', '')
+ANILIST_REDIRECT_URI = os.environ.get('ANILIST_REDIRECT_URI', f'http://{FLASK_HOST}:{FLASK_PORT}/auth/anilist/callback')

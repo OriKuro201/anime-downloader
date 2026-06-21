@@ -13,15 +13,21 @@ StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=anime-downloader
 
-# Garante que o PATH inclua o venv (onde está o yt-dlp)
+# Aumenta limite de arquivos abertos (evita "Too many open files" com threads/requests)
+LimitNOFILE=65536
+
+# Garante que o PATH inclua o venv (onde esta o yt-dlp)
 Environment="PATH=/home/carlos/anime-downloader/venv/bin:/usr/local/bin:/usr/bin:/bin"
 Environment="FLASK_HOST=0.0.0.0"
 Environment="FLASK_PORT=5000"
 Environment="FLASK_DEBUG=False"
-# Diretório padrão de downloads dos animes
+# Diretorio padrao de downloads dos animes
 Environment="DOWNLOADS_DIR=/DATA/Media/Animes"
 # IMPORTANTE: Troque para uma chave secreta segura!
 Environment="FLASK_SECRET_KEY=anime-downloader-secret-key-change-in-production"
+# Token do bot do Telegram (obtido via @BotFather). SEM ISSO, notificacoes e bot NAO FUNCIONAM!
+Environment="TELEGRAM_TOKEN=8826829496:AAEi6wUvUWkwZjawpNJJdORdTNve3NMXgM8"
+Environment="TELEGRAM_CHAT_ID=6863408979"
 
 [Install]
 WantedBy=multi-user.target

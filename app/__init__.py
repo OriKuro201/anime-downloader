@@ -22,7 +22,8 @@ from config.settings import (
     UPLOADS_DIR, FLASK_SECRET_KEY, FLASK_HOST, FLASK_PORT, FLASK_DEBUG,
     SUPPORTED_SITES, DOWNLOADS_DIR, TELEGRAM_BOT_ATIVO, gerar_pasta_destino,
     POLITICA_PENULTIMO, POLITICA_ULTIMO, POLITICA_ARQUIVAR, POLITICA_PADRAO,
-    ARQUIVO_PADRAO_DIR
+    ARQUIVO_PADRAO_DIR,
+    ANILIST_CLIENT_ID, ANILIST_REDIRECT_URI
 )
 
 # Bot do Telegram (inicializado junto com o web server)
@@ -38,6 +39,17 @@ try:
     from services.jellyfin import JellyfinService
 except ImportError:
     JellyfinService = None
+
+# Serviços de APIs externas (metadados)
+try:
+    from services.anilist import get_anilist_service
+except ImportError:
+    get_anilist_service = None
+
+try:
+    from services.tmdb import get_tmdb_service
+except ImportError:
+    get_tmdb_service = None
 
 # Garante que os diretórios existam (tolerante a permissão/ponto de montagem ausente)
 try:
@@ -77,6 +89,22 @@ def dashboard():
     """Dashboard principal com estatísticas."""
     stats = db.get_stats()
     return render_template('dashboard.html', stats=stats)
+
+
+@app.route('/erros')
+def erros_downloads():
+    """Tela com animes que possuem episódios com erro de download."""
+    stats = db.get_stats()
+    animes_com_erro = stats.get('animes_com_erro', [])
+    return render_template('erros.html', animes_com_erro=animes_com_erro)
+
+
+@app.route('/novos')
+def novos_lancamentos():
+    """Tela com novos lançamentos descobertos no TopAnimes.net."""
+    lancamentos = db.get_novos_lancamentos(ignorados=False, limit=100)
+    stats = db.get_stats_novos_lancamentos()
+    return render_template('novos.html', lancamentos=lancamentos, stats=stats)
 
 
 @app.route('/animes')
@@ -165,10 +193,40 @@ def novo_anime():
         if not pasta_destino:
             pasta_destino = gerar_pasta_destino(nome, temporada)
 
+        # Campos de metadados APIs (preenchidos pelo auto-complete ou manualmente)
+        sinopse = request.form.get('sinopse', '').strip()
+        total_eps = 0
+        try:
+            total_eps = int(request.form.get('total_eps', 0))
+        except (ValueError, TypeError):
+            total_eps = 0
+        ano = 0
+        try:
+            ano = int(request.form.get('ano', 0))
+        except (ValueError, TypeError):
+            ano = 0
+        generos = request.form.get('generos', '').strip()
+        id_anilist = 0
+        try:
+            id_anilist = int(request.form.get('id_anilist', 0))
+        except (ValueError, TypeError):
+            id_anilist = 0
+        id_tmdb = 0
+        try:
+            id_tmdb = int(request.form.get('id_tmdb', 0))
+        except (ValueError, TypeError):
+            id_tmdb = 0
+        capa_url = request.form.get('capa_url', '').strip()
+
+        # Se o usuário enviou capa_url mas não fez upload, usa a URL externa
+        if not capa and capa_url:
+            capa = capa_url
+
         # Cria anime
         anime = Anime(
             nome=nome,
             capa=capa,
+            capa_url=capa_url,
             url=url,
             site=site,
             pasta_destino=pasta_destino,
@@ -177,6 +235,12 @@ def novo_anime():
             baixar_a_partir_do_ep=baixar_a_partir_do_ep,
             politica_exclusao=politica_exclusao,
             jellyfin_id=jellyfin_id,
+            sinopse=sinopse,
+            total_eps=total_eps,
+            ano=ano,
+            generos=generos,
+            id_anilist=id_anilist,
+            id_tmdb=id_tmdb,
             ativo=ativo
         )
 
@@ -211,6 +275,27 @@ def editar_anime(anime_id):
         anime.site = request.form.get('site', '').strip()
         anime.pasta_destino = request.form.get('pasta_destino', '').strip()
         anime.ativo = request.form.get('ativo') == 'on'
+
+        # Campos de metadados APIs (mantidos do cadastro, podem ser editados)
+        anime.sinopse = request.form.get('sinopse', anime.sinopse or '').strip()
+        try:
+            anime.total_eps = int(request.form.get('total_eps', anime.total_eps or 0))
+        except (ValueError, TypeError):
+            pass
+        try:
+            anime.ano = int(request.form.get('ano', anime.ano or 0))
+        except (ValueError, TypeError):
+            pass
+        anime.generos = request.form.get('generos', anime.generos or '').strip()
+        try:
+            anime.id_anilist = int(request.form.get('id_anilist', anime.id_anilist or 0))
+        except (ValueError, TypeError):
+            pass
+        try:
+            anime.id_tmdb = int(request.form.get('id_tmdb', anime.id_tmdb or 0))
+        except (ValueError, TypeError):
+            pass
+        anime.capa_url = request.form.get('capa_url', anime.capa_url or '').strip()
 
         # Processa temporada
         temporada = request.form.get('temporada', anime.temporada or '01')
@@ -660,9 +745,18 @@ def toggle_assistido_episodio(episodio_id):
         except Exception as e:
             jellyfin_result = {'ok': False, 'error': str(e)}
 
+    # Sincroniza com AniList (se autenticado e anime tiver id_anilist)
+    anilist_result = None
+    if novo_status and anime.id_anilist:
+        try:
+            from services.anilist import sincronizar_assistido_anilist
+            anilist_result = sincronizar_assistido_anilist(anime.id_anilist, progress=ep.numero)
+        except Exception as e:
+            anilist_result = False
+
     status_str = 'assistido' if novo_status else 'não assistido'
     db.add_log(f"Episódio {ep.numero} marcado como {status_str} manualmente", 'info', anime.id)
-    return jsonify({'success': True, 'assistido': novo_status, 'jellyfin': jellyfin_result})
+    return jsonify({'success': True, 'assistido': novo_status, 'jellyfin': jellyfin_result, 'anilist': anilist_result})
 
 
 # ===== Rotas de Configurações =====
@@ -675,6 +769,14 @@ def configuracoes():
         db.set_config('modo_agendamento', request.form.get('modo_agendamento', 'intervalo'))
         db.set_config('intervalo_minutos', request.form.get('intervalo_minutos', '30'))
         db.set_config('pasta_arquivo', request.form.get('pasta_arquivo', ARQUIVO_PADRAO_DIR))
+
+        # Configurações AniList OAuth
+        anilist_client_id = request.form.get('anilist_client_id', '').strip()
+        if anilist_client_id:
+            db.set_config('anilist_client_id', anilist_client_id)
+        anilist_client_secret = request.form.get('anilist_client_secret', '').strip()
+        if anilist_client_secret:
+            db.set_config('anilist_client_secret', anilist_client_secret)
 
         # Configurações Jellyfin
         if JellyfinService:
@@ -700,6 +802,12 @@ def configuracoes():
         'ultimo': 'Excluir desde o último episódio',
         'arquivar': 'Não excluir (Arquivar no Google Drive)'
     }
+    anilist_config = {
+        'client_id': db.get_config('anilist_client_id', ANILIST_CLIENT_ID),
+        'client_secret': db.get_config('anilist_client_secret', ''),
+        'access_token': db.get_config('anilist_access_token', ''),
+        'redirect_uri': ANILIST_REDIRECT_URI,
+    }
     return render_template(
         'configuracoes.html',
         configs=configs,
@@ -708,7 +816,8 @@ def configuracoes():
         horarios_jellyfin=horarios_jellyfin,
         politicas=politicas,
         politica_padrao=POLITICA_PADRAO,
-        arquivo_padrao=ARQUIVO_PADRAO_DIR
+        arquivo_padrao=ARQUIVO_PADRAO_DIR,
+        anilist=anilist_config
     )
 
 
@@ -935,7 +1044,101 @@ def ver_logs():
     return render_template('logs.html', logs=logs)
 
 
+# ===== AniList OAuth =====
+
+@app.route('/auth/anilist')
+def auth_anilist():
+    """Redireciona o usuário para a autorização OAuth do AniList."""
+    client_id = db.get_config('anilist_client_id', ANILIST_CLIENT_ID).strip()
+    if not client_id:
+        flash('Client ID do AniList não configurado. Configure em Configurações primeiro.', 'error')
+        return redirect(url_for('configuracoes'))
+    redirect_uri = ANILIST_REDIRECT_URI
+    auth_url = (
+        f"https://anilist.co/api/v2/oauth/authorize"
+        f"?client_id={client_id}"
+        f"&redirect_uri={requests.utils.quote(redirect_uri)}"
+        f"&response_type=code"
+    )
+    return redirect(auth_url)
+
+
+@app.route('/auth/anilist/callback')
+def auth_anilist_callback():
+    """Recebe o código OAuth do AniList e troca por access_token."""
+    code = request.args.get('code')
+    error = request.args.get('error')
+    if error:
+        flash(f'Erro na autorização AniList: {error}', 'error')
+        return redirect(url_for('configuracoes'))
+    if not code:
+        flash('Código de autorização não recebido.', 'error')
+        return redirect(url_for('configuracoes'))
+
+    client_id = db.get_config('anilist_client_id', ANILIST_CLIENT_ID).strip()
+    client_secret = db.get_config('anilist_client_secret', '').strip()
+    redirect_uri = ANILIST_REDIRECT_URI
+
+    try:
+        resp = requests.post(
+            "https://anilist.co/api/v2/oauth/token",
+            json={
+                "grant_type": "authorization_code",
+                "client_id": client_id,
+                "client_secret": client_secret if client_secret else None,
+                "redirect_uri": redirect_uri,
+                "code": code
+            },
+            headers={"Content-Type": "application/json"},
+            timeout=15
+        )
+        data = resp.json()
+        if resp.status_code == 200 and data.get("access_token"):
+            db.set_config('anilist_access_token', data["access_token"])
+            # Salva refresh token se existir
+            if data.get("refresh_token"):
+                db.set_config('anilist_refresh_token', data["refresh_token"])
+            db.add_log("AniList OAuth autorizado com sucesso", 'success')
+            flash('AniList autorizado com sucesso! Agora você pode usar /favoritos no Telegram.', 'success')
+        else:
+            error_msg = data.get("error", "Erro desconhecido")
+            flash(f'Erro ao trocar código por token: {error_msg}', 'error')
+    except Exception as e:
+        flash(f'Erro na comunicação com AniList: {e}', 'error')
+    return redirect(url_for('configuracoes'))
+
+
 # ===== API JSON =====
+
+@app.route('/api/buscar-anilist')
+def api_buscar_anilist():
+    """Busca animes na AniList API via AJAX (auto-complete no cadastro)."""
+    q = request.args.get('q', '').strip()
+    if not q or len(q) < 3:
+        return jsonify([])
+    try:
+        svc = get_anilist_service()
+        if not svc:
+            return jsonify({'error': 'Serviço indisponível'}), 503
+        resultados = svc.buscar_por_nome(q, limit=5)
+        # Adiciona capa TMDB se disponível
+        try:
+            tmdb = get_tmdb_service()
+            if tmdb and tmdb.disponivel:
+                for r in resultados:
+                    if not r.get('capa_url'):
+                        tmdb_res = tmdb.buscar_por_nome(r['nome'], limit=1)
+                        if tmdb_res:
+                            r['capa_url'] = tmdb_res[0].get('capa_url_hd') or tmdb_res[0].get('capa_url')
+                            r['id_tmdb'] = tmdb_res[0].get('id_tmdb', 0)
+        except Exception as e:
+            print(f"[API] Erro TMDB fallback: {e}")
+        return jsonify(resultados)
+    except Exception as e:
+        import traceback
+        print(f"[API] Erro buscar AniList: {e}\n{traceback.format_exc()}")
+        return jsonify({'error': str(e)}), 500
+
 
 @app.route('/api/health')
 def api_health():
@@ -979,6 +1182,15 @@ def api_health():
         pass
 
     return jsonify(results)
+
+
+@app.route('/api/novos-lancamentos/<int:lancamento_id>/ignorar', methods=['POST'])
+def ignorar_lancamento(lancamento_id):
+    """Marca um novo lançamento como ignorado."""
+    sucesso = db.ignorar_novo_lancamento(lancamento_id)
+    if sucesso:
+        db.add_log(f"Lançamento ignorado (id {lancamento_id})", 'info')
+    return jsonify({'success': sucesso})
 
 
 @app.route('/api/stats')
@@ -1064,7 +1276,7 @@ Acesse: http://{FLASK_HOST}:{FLASK_PORT}
 Pressione Ctrl+C para encerrar.
 """)
     try:
-        app.run(host=FLASK_HOST, port=FLASK_PORT, debug=FLASK_DEBUG)
+        app.run(host=FLASK_HOST, port=FLASK_PORT, debug=FLASK_DEBUG, threaded=True)
     finally:
         if parar_bot:
             parar_bot()
