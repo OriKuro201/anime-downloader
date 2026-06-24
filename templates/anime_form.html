@@ -191,7 +191,7 @@
                         <button type="submit" class="btn btn-primary">
                             <i class="bi bi-check-lg"></i> {{ 'Salvar' if anime else 'Cadastrar' }}
                         </button>
-                        <a href="{{ url_for('listar_animes') }}" class="btn btn-outline-secondary">
+                        <a href="{{ url_for('animes.listar_animes') }}" class="btn btn-outline-secondary">
                             <i class="bi bi-x-lg"></i> Cancelar
                         </a>
 
@@ -232,10 +232,19 @@ document.addEventListener('DOMContentLoaded', function() {
 {% if anime %}
 <script>
 function confirmarExclusao() {
-    if (confirm('Tem certeza que deseja excluir este anime?\nTodos os dados serão removidos.')) {
+    let msg = 'Tem certeza que deseja excluir este anime?\n\n';
+    {% if anime and anime.politica_exclusao == 'arquivar' %}
+    msg += '⚠️ Política: ARQUIVAR\n';
+    msg += 'Os arquivos restantes serão MOVIDOS para a pasta de arquivamento (Google Drive).\n';
+    msg += 'Nenhum arquivo será excluído.';
+    {% else %}
+    msg += '⚠️ TODOS os arquivos serão EXCLUÍDOS (mp4, jpg, nfo, etc.).\n';
+    msg += 'A pasta do anime será removida completamente.';
+    {% endif %}
+    if (confirm(msg)) {
         const form = document.createElement('form');
         form.method = 'POST';
-        form.action = '{{ url_for("excluir_anime", anime_id=anime.id) }}';
+        form.action = '{{ url_for("animes.excluir_anime", anime_ref=anime.nome|slugify) }}';
         document.body.appendChild(form);
         form.submit();
     }
