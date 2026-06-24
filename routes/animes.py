@@ -427,7 +427,7 @@ def excluir_anime(anime_ref):
     # Processa a pasta de arquivos do anime (exclui ou move para arquivo)
     pasta_ok, pasta_msg = _processar_pasta_anime(anime)
 
-    sucesso = db.delete_anime(anime.id)
+    sucesso = db.delete_anime(anime.id, force=True)
     if sucesso:
         if pasta_ok and pasta_msg != 'Pasta do anime não encontrada':
             flash(f'Anime "{anime.nome}" removido. {pasta_msg}.', 'success')

@@ -65,6 +65,8 @@ class Episodio:
     assistido: int = 0         # 0 = não assistido, 1 = assistido
     data_assistido: str = ""   # ISO timestamp
     jellyfin_item_id: str = "" # ID do episódio no Jellyfin (para sincronização)
+    # Cache de URLs m3u8 (Melhoria 3): timestamp de expiração do cache
+    m3u8_expira_em: str = ""   # ISO timestamp quando o cache da URL expira
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -354,6 +356,33 @@ class DatabaseManager:
                 )
             """)
 
+            # Tabela de fila de retentativa (Dead Letter Queue) — Melhoria 1
+            # Registra episódios com erro de download para retentativa com backoff exponencial
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS fila_retentativa (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    episodio_id INTEGER NOT NULL,
+                    anime_id INTEGER NOT NULL,
+                    tentativas INTEGER DEFAULT 0,
+                    ultimo_erro TEXT DEFAULT '',
+                    proxima_tentativa TEXT DEFAULT '',
+                    criado_em TEXT DEFAULT CURRENT_TIMESTAMP,
+                    atualizado_em TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (episodio_id) REFERENCES episodios (id) ON DELETE CASCADE,
+                    FOREIGN KEY (anime_id) REFERENCES animes (id) ON DELETE CASCADE,
+                    UNIQUE(episodio_id)
+                )
+            """)
+
+            # Migração: adicionar coluna m3u8_expira_em em episodios (Melhoria 3 - cache de URLs)
+            try:
+                cursor.execute("SELECT m3u8_expira_em FROM episodios LIMIT 1")
+            except sqlite3.OperationalError:
+                cursor.execute("ALTER TABLE episodios ADD COLUMN m3u8_expira_em TEXT DEFAULT ''")
+
+            # Índice para fila de retentativa
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_fila_retentativa_proxima ON fila_retentativa(proxima_tentativa)')
+
             conn.commit()
 
     # ===== Operações com Animes =====
@@ -382,6 +411,35 @@ class DatabaseManager:
             row = cursor.fetchone()
             return self._row_to_anime(row) if row else None
 
+    def get_anime_by_slug(self, slug: str) -> Optional[Anime]:
+        """Busca um anime pelo slug do nome (URL-friendly).
+
+        Tenta correspondência exata do slug primeiro, depois fuzzy.
+        """
+        from config.settings import slugify as _slugify
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute('SELECT * FROM animes ORDER BY nome')
+            rows = cursor.fetchall()
+            for row in rows:
+                if _slugify(row['nome']) == slug:
+                    return self._row_to_anime(row)
+            # Se não encontrou exato, tenta correspondência parcial
+            for row in rows:
+                if slug in _slugify(row['nome']) or _slugify(row['nome']) in slug:
+                    return self._row_to_anime(row)
+            return None
+
+    def get_anime_by_ref(self, ref: str) -> Optional[Anime]:
+        """Busca anime por slug OU por ID (para compatibilidade).
+
+        Se ref for numérico, busca por ID.
+        Caso contrário, busca por slug.
+        """
+        if ref.isdigit():
+            return self.get_anime(int(ref))
+        return self.get_anime_by_slug(ref)
+
     def get_all_animes(self, ativos_only: bool = False) -> List[Anime]:
         with self._get_connection() as conn:
             cursor = conn.cursor()
@@ -408,14 +466,20 @@ class DatabaseManager:
             conn.commit()
             return cursor.rowcount > 0
 
-    def delete_anime(self, anime_id: int) -> bool:
-        """Remove um anime. Retorna False se houver episódios assistidos (protegidos)."""
+    def delete_anime(self, anime_id: int, force: bool = False) -> bool:
+        """Remove um anime. Retorna False se houver episódios assistidos (protegidos).
+
+        Args:
+            anime_id: ID do anime a remover.
+            force: Se True, ignora a proteção de episódios assistidos e remove tudo.
+        """
         with self._get_connection() as conn:
             cursor = conn.cursor()
-            # Impede exclusão se houver episódios assistidos
-            cursor.execute('SELECT COUNT(*) FROM episodios WHERE anime_id = ? AND assistido = 1', (anime_id,))
-            if cursor.fetchone()[0] > 0:
-                return False
+            if not force:
+                # Impede exclusão se houver episódios assistidos
+                cursor.execute('SELECT COUNT(*) FROM episodios WHERE anime_id = ? AND assistido = 1', (anime_id,))
+                if cursor.fetchone()[0] > 0:
+                    return False
             cursor.execute('DELETE FROM animes WHERE id = ?', (anime_id,))
             conn.commit()
             return cursor.rowcount > 0
@@ -852,7 +916,8 @@ class DatabaseManager:
             bitrate=row['bitrate'] if 'bitrate' in keys else '',
             assistido=row['assistido'] if 'assistido' in keys else 0,
             data_assistido=row['data_assistido'] if 'data_assistido' in keys else '',
-            jellyfin_item_id=row['jellyfin_item_id'] if 'jellyfin_item_id' in keys else ''
+            jellyfin_item_id=row['jellyfin_item_id'] if 'jellyfin_item_id' in keys else '',
+            m3u8_expira_em=row['m3u8_expira_em'] if 'm3u8_expira_em' in keys else ''
         )
 
     # ===== Operações com Logs =====
@@ -1040,6 +1105,106 @@ class DatabaseManager:
             cursor.execute('SELECT COUNT(*) FROM novos_lancamentos WHERE adicionado_como_anime_id IS NOT NULL')
             adicionados = cursor.fetchone()[0]
             return {'total': total, 'pendentes': pendentes, 'adicionados': adicionados, 'ignorados': total - pendentes - adicionados}
+
+    # ===== Fila de Retentativa (Dead Letter Queue) — Melhoria 1 =====
+
+    def adicionar_fila_retentativa(self, episodio_id: int, anime_id: int, erro_msg: str = '') -> bool:
+        """Adiciona ou atualiza um episódio na fila de retentativa com backoff exponencial."""
+        from config.settings import RETRY_BACKOFF_HOURS
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            # Verifica se já existe
+            cursor.execute('SELECT tentativas FROM fila_retentativa WHERE episodio_id = ?', (episodio_id,))
+            row = cursor.fetchone()
+            tentativas = (row[0] if row else 0) + 1
+            # Calcula próxima tentativa com backoff exponencial
+            from datetime import datetime, timedelta
+            idx_backoff = min(tentativas - 1, len(RETRY_BACKOFF_HOURS) - 1)
+            horas_espera = RETRY_BACKOFF_HOURS[idx_backoff]
+            proxima = (datetime.now() + timedelta(hours=horas_espera)).strftime('%Y-%m-%d %H:%M:%S')
+            if row:
+                cursor.execute("""
+                    UPDATE fila_retentativa SET
+                        tentativas = ?, ultimo_erro = ?, proxima_tentativa = ?,
+                        atualizado_em = CURRENT_TIMESTAMP
+                    WHERE episodio_id = ?
+                """, (tentativas, erro_msg[:500], proxima, episodio_id))
+            else:
+                cursor.execute("""
+                    INSERT INTO fila_retentativa (episodio_id, anime_id, tentativas, ultimo_erro, proxima_tentativa)
+                    VALUES (?, ?, ?, ?, ?)
+                """, (episodio_id, anime_id, tentativas, erro_msg[:500], proxima))
+            conn.commit()
+            return True
+
+    def remover_fila_retentativa(self, episodio_id: int) -> bool:
+        """Remove um episódio da fila de retentativa (após sucesso ou reset manual)."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute('DELETE FROM fila_retentativa WHERE episodio_id = ?', (episodio_id,))
+            conn.commit()
+            return cursor.rowcount > 0
+
+    def get_episodios_para_retentativa(self) -> List[Dict[str, Any]]:
+        """Retorna episódios na fila de retentativa cuja próxima tentativa já chegou."""
+        from datetime import datetime
+        agora = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT fr.*, e.numero as ep_numero, e.status_download, e.erro_msg,
+                       a.nome as anime_nome, a.site as anime_site, a.url as anime_url,
+                       a.pasta_destino, a.temporada, a.episodio_inicial
+                FROM fila_retentativa fr
+                JOIN episodios e ON fr.episodio_id = e.id
+                JOIN animes a ON fr.anime_id = a.id
+                WHERE fr.proxima_tentativa <= ? AND e.status_download = 'erro'
+                ORDER BY fr.proxima_tentativa ASC
+            """, (agora,))
+            return [dict(row) for row in cursor.fetchall()]
+
+    def get_fila_retentativa_completa(self) -> List[Dict[str, Any]]:
+        """Retorna toda a fila de retentativa para visualização no painel."""
+        from config.settings import RETRY_MAX_ATTEMPTS
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT fr.*, e.numero as ep_numero, e.status_download,
+                       a.nome as anime_nome
+                FROM fila_retentativa fr
+                JOIN episodios e ON fr.episodio_id = e.id
+                JOIN animes a ON fr.anime_id = a.id
+                ORDER BY fr.proxima_tentativa ASC
+            """)
+            rows = [dict(row) for row in cursor.fetchall()]
+            for r in rows:
+                r['max_tentativas'] = RETRY_MAX_ATTEMPTS
+                r['esgotado'] = r['tentativas'] >= RETRY_MAX_ATTEMPTS
+            return rows
+
+    def get_stats_fila_retentativa(self) -> Dict[str, Any]:
+        """Retorna estatísticas da fila de retentativa."""
+        from config.settings import RETRY_MAX_ATTEMPTS
+        from datetime import datetime
+        agora = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute('SELECT COUNT(*) FROM fila_retentativa')
+            total = cursor.fetchone()[0]
+            cursor.execute('SELECT COUNT(*) FROM fila_retentativa WHERE proxima_tentativa <= ?', (agora,))
+            prontos = cursor.fetchone()[0]
+            cursor.execute(f'SELECT COUNT(*) FROM fila_retentativa WHERE tentativas >= {RETRY_MAX_ATTEMPTS}')
+            esgotados = cursor.fetchone()[0]
+            return {'total': total, 'prontos': prontos, 'esgotados': esgotados, 'max_tentativas': RETRY_MAX_ATTEMPTS}
+
+    def limpar_fila_retentativa_esgotada(self) -> int:
+        """Remove episódios da fila que atingiram o máximo de tentativas."""
+        from config.settings import RETRY_MAX_ATTEMPTS
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(f'DELETE FROM fila_retentativa WHERE tentativas >= {RETRY_MAX_ATTEMPTS}')
+            conn.commit()
+            return cursor.rowcount
 
 
 # Instância global do banco de dados
